@@ -1,0 +1,19 @@
+# Keeps the Handoff app running and starts it again after a reboot or a crash.
+# Install as a USER service (no root needed):  ./run.sh install-service
+[Unit]
+Description=Handoff company agent
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Claude_directories/Scripts/handoff-agent/app
+ExecStart=%h/.venvs/claude_works/bin/python -m handoff.server --bind ${HANDOFF_BIND} --port ${HANDOFF_PORT}
+EnvironmentFile=%h/.config/handoff/env
+Restart=on-failure
+RestartSec=10
+# The app only needs its own folders:
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

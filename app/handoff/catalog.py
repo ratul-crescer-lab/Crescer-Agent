@@ -1,0 +1,155 @@
+"""The vault of knowledge: catalog records (where things live), meetings, tasks, people, and the graph, topic hubs and search built over them."""
+from . import core, people as pp, tags, tasks as tk
+from .store import dump_md, load_md, next_id
+
+TYPES = {"experiment": "exp", "dataset": "dst", "doc": "doc", "report": "rpt", "code": "cod", "other": "oth"}
+KINDS = {"gdrive": "Google Drive", "server": "Server", "computer": "A person's computer", "vault": "This folder", "other": "Other"}
+
+
+def _rdir():
+    return core.vault() / "knowledge" / "cards"
+
+
+def _cards():
+    """Card files only. INDEX.md and INDEX-archive.md sit in the same folder and are not cards."""
+    return [f for f in sorted(_rdir().glob("*.md")) if not f.name.startswith("INDEX")]
+
+
+def _ok(p, item):
+    return core.level_of(item.get("access", "staff")) <= pp.clearance(p)
+
+
+def records(p):
+    out = []
+    for f in _cards():
+        fm, body = load_md(f)
+        if _ok(p, fm):
+            out.append(fm | {"body": body})
+    return out
+
+
+def meetings(p):
+    out = []
+    for f in sorted((core.vault() / "meetings").glob("mtg-*.md")):
+        fm, body = load_md(f)
+        if not _ok(p, fm):
+            continue
+        if p["tier"] == "labeller" and p["id"] not in fm.get("attendees", []):
+            continue
+        out.append(fm | {"summary": body})
+    return out
+
+
+def add_record(by, d):
+    if not pp.can(by, "add_record"):
+        raise PermissionError("you cannot add records")
+    title = (d.get("title") or "").strip()
+    typ = d.get("type", "other")
+    loc = d.get("location") or {}
+    if not title or typ not in TYPES or loc.get("kind") not in KINDS or not (loc.get("path") or "").strip():
+        raise ValueError("a record needs a title, a type, and a location with a path")
+    access = d.get("access", "staff")
+    if access not in core.LEVELS or core.level_of(access) > pp.clearance(by):
+        raise PermissionError("you cannot create material above your own level")
+    rid = next_id(TYPES[typ], _rdir())
+    fm = {"id": rid, "title": title, "type": typ, "location": {"kind": loc["kind"], "host": loc.get("host") or None, "path": loc["path"].strip()},
+          "owner": d.get("owner") or by["id"], "date": d.get("date") or core.now_iso()[:10], "topics": tags.check_topics([core.slug(t) for t in d.get("topics", []) if t.strip()]),
+          "related": d.get("related", []), "summary": d.get("summary", ""), "access": access, "confidence": d.get("confidence", "medium"),
+          "last_verified": core.now_iso()[:10], "added_by": by["id"]}
+    with core.LOCK:
+        dump_md(_rdir() / f"{rid}.md", fm, d.get("body", ""))
+    return fm
+
+
+def update_record(by, rid, d):
+    f = _rdir() / f"{rid}.md"
+    if not f.exists():
+        raise KeyError(rid)
+    fm, body = load_md(f)
+    if not _ok(by, fm):
+        raise KeyError(rid)
+    if not (pp.can(by, "manage_bots") or fm.get("added_by") == by["id"] or fm.get("owner") == by["id"]):
+        raise PermissionError("only the C-suite or the owner can edit a record")
+    for k in ("title", "type", "location", "owner", "date", "topics", "related", "summary", "access", "confidence", "review"):
+        if k in d:
+            fm[k] = tags.check_topics(d[k]) if k == "topics" else d[k]
+    if core.level_of(fm["access"]) > pp.clearance(by):
+        raise PermissionError("you cannot set a level above your own")
+    fm["last_verified"] = core.now_iso()[:10]
+    with core.LOCK:
+        dump_md(f, fm, d.get("body", body))
+    return fm
+
+
+def delete_record(by, rid):
+    if not pp.can(by, "delete"):
+        raise PermissionError("only the C-suite can delete records")
+    f = _rdir() / f"{rid}.md"
+    if not f.exists():
+        raise KeyError(rid)
+    with core.LOCK:
+        f.unlink()
+
+
+def graph(p, focus=None):
+    recs, mts, tks = records(p), meetings(p), tk.list_for(p)
+    ppl = {x["id"]: x for x in pp.load() if x.get("active", True)}
+    nodes, edges, seen = {}, [], set()
+
+    def node(i, typ, label, **kw):
+        nodes.setdefault(i, {"id": i, "type": typ, "label": label, **kw})
+
+    def edge(a, b, kind):
+        if a in nodes and b in nodes and (a, b, kind) not in seen:
+            seen.add((a, b, kind)); edges.append({"s": a, "t": b, "kind": kind})
+    for r in recs:
+        node(r["id"], "record", r["title"], sub=r["type"], access=r.get("access"))
+    for m in mts:
+        node(m["id"], "meeting", m["title"], sub=m.get("date"))
+    for t in tks:
+        node(t["id"], "task", t["title"], sub=t["status"])
+    topics = set()
+    for it in recs + mts + tks:
+        topics.update(it.get("topics", []))
+    for tp in sorted(topics):
+        node("topic:" + tp, "topic", tp)
+    for pid, x in ppl.items():
+        node("person:" + pid, "person", x["name"], sub=x["tier"])
+    for r in recs:
+        for tp in r.get("topics", []): edge(r["id"], "topic:" + tp, "topic")
+        edge(r["id"], "person:" + str(r.get("owner")), "owner")
+        for rel in r.get("related", []): edge(r["id"], rel, "related")
+    for m in mts:
+        for tp in m.get("topics", []): edge(m["id"], "topic:" + tp, "topic")
+        for a in m.get("attendees", []): edge(m["id"], "person:" + a, "attended")
+        for tid in m.get("tasks_extracted", []): edge(m["id"], tid, "extracted")
+    for t in tks:
+        for tp in t.get("topics", []): edge(t["id"], "topic:" + tp, "topic")
+        edge(t["id"], "person:" + str(t.get("owner")), "owner")
+    # drop people with no connection so the picture stays readable
+    linked = {e["s"] for e in edges} | {e["t"] for e in edges}
+    nodes = {k: v for k, v in nodes.items() if k in linked or v["type"] != "person"}
+    if focus and focus in nodes:
+        keep = {focus} | {e["t"] for e in edges if e["s"] == focus} | {e["s"] for e in edges if e["t"] == focus}
+        keep |= {e["t"] for e in edges if e["s"] in keep and nodes[e["s"]]["type"] == "topic"} | {e["s"] for e in edges if e["t"] in keep and nodes[e["t"]]["type"] == "topic"}
+        nodes = {k: v for k, v in nodes.items() if k in keep}
+    edges = [e for e in edges if e["s"] in nodes and e["t"] in nodes]
+    return {"nodes": list(nodes.values()), "edges": edges}
+
+
+def topic_hub(p, slug):
+    recs = [r for r in records(p) if slug in r.get("topics", [])]
+    mts = [m for m in meetings(p) if slug in m.get("topics", [])]
+    tks = [t for t in tk.list_for(p) if slug in t.get("topics", [])]
+    ppl = {x["id"]: x["name"] for x in pp.load()}
+    people = sorted({t["owner"] for t in tks if t["owner"] != "unassigned"} | {r["owner"] for r in recs if r.get("owner")})
+    return {"topic": slug, "records": recs, "meetings": mts, "tasks": tks, "people": [{"id": i, "name": ppl.get(i, i)} for i in people],
+            "counts": {"records": len(recs), "meetings": len(mts), "tasks": len(tks), "open": sum(t["status"] not in ("done", "dropped") for t in tks)}}
+
+
+def all_topics(p):
+    hubs = {}
+    for it in records(p) + meetings(p) + tk.list_for(p):
+        for t in it.get("topics", []):
+            hubs[t] = hubs.get(t, 0) + 1
+    return [{"topic": k, "items": v} for k, v in sorted(hubs.items(), key=lambda x: -x[1])]

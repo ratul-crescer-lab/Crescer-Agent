@@ -1,0 +1,13 @@
+Title: [SAMPLE] LAS pipeline follow-up
+Date: 2026-12-08
+Attendees: Geoff, Ratul, Sachin, Siddharth
+
+Summary
+SYNTHETIC SAMPLE. Follow-up on LAS results and server work.
+
+Next steps
+- [Sachin] Check Bali disk quota
+
+Status updates
+- [Ratul] Finished sending the LAS ground classification results to Geoff (done)
+- [Siddharth] Set up the GPU environment on Ninja (blocked)

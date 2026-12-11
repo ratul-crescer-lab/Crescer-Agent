@@ -1,0 +1,12 @@
+Title: [SAMPLE] LAS pipeline sync
+Date: 2026-12-01
+Attendees: Geoff, Ratul, Sachin, Pratyaksh
+
+Summary
+SYNTHETIC SAMPLE. Reviewed the LAS processing status and server capacity.
+
+Suggested next steps
+- [Ratul] Send LAS ground classification results to Geoff by 2026-12-08
+- [Sachin] Check disk quota on the Bali server by Friday
+- [Hemanth] Approve the Ninja GPU purchase
+- Write the data retention policy

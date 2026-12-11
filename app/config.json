@@ -1,0 +1,18 @@
+{
+  "folder": "..",
+  "sandbox_dir": "sandbox",
+  "seed_samples": false,
+  "failure_limit": 2,
+  "restricted_keywords": [
+    "salary",
+    "compensation",
+    "hiring",
+    "termination",
+    "layoff",
+    "lawsuit",
+    "legal",
+    "performance review",
+    "acquisition"
+  ],
+  "allowed_endpoints": []
+}

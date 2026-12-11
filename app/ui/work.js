@@ -1,0 +1,127 @@
+// Board, meetings and decisions.
+import {S, h, icon, api, toast, run, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md} from "./lib.js";
+import {head} from "./data.js";
+import {pasteNote} from "./chat.js";
+
+const COLS = [["unassigned", "No owner"], ["open", "To do"], ["in-progress", "In progress"], ["blocked", "Blocked"], ["done", "Done"]];
+const NAMES = {...Object.fromEntries(COLS), dropped: "Dropped"}, rank = id => ({labeller: 0, member: 1, lead: 2, "c-suite": 3})[S.me.people.find(p => p.id === id)?.tier] ?? -1;
+const me = () => S.me.person.id;
+// Whom I may give a task to: the C-suite anyone, a lead anyone below them, a member only themselves. The server checks this again.
+const takers = () => S.me.people.filter(p => p.active !== false && (can("create_task_any") || p.id === me() && !!S.me.can.length || can("create_task_down") && rank(p.id) < S.me.clearance));
+const ownerPick = (value, attrs) => pick([["unassigned", "Nobody yet"], ...takers().map(p => [p.id, p.id === me() ? p.name + " (me)" : p.name]), ...(value && value !== "unassigned" && !takers().some(p => p.id === value) ? [[value, person(value)]] : [])].filter(([v]) => v !== "unassigned" || can("create_task_any") || value === "unassigned"), value, attrs);
+const runs = t => can("update_task_any") || can("update_task_down") && (t.owner === me() || t.created_by === me() || t.owner === "unassigned" || rank(t.owner) < S.me.clearance);
+let seen = {who: "", project: ""};
+
+// ---- board ----
+export async function boardView() {
+  const tasks = await api("GET", "tasks"), now = today(), worker = S.me.person.tier === "labeller", board = h(".board");
+  const who = pick([["", "Everyone"], [me(), "Only mine"], ...S.me.people.filter(p => p.id !== me() && tasks.some(t => t.owner === p.id)).map(p => [p.id, p.name])], seen.who, {"aria-label": "Whose tasks", style: "width:auto"});
+  const proj = pick([["", "All projects"], ...S.me.projects], seen.project, {"aria-label": "Project", style: "width:auto"});
+  const move = async (t, to) => {
+    if (t.status === to) return;
+    if (to === "unassigned") return save(t, {owner: "unassigned", status: "unassigned"});
+    if (t.owner === "unassigned") return giveTo(t, to);
+    return save(t, {status: to});
+  };
+  const save = async (t, d) => { try { Object.assign(t, await api("PATCH", "tasks/" + t.id, d)); } catch (e) { toast(e.message, {bad: true}); } draw(); };
+  function giveTo(t, status) {
+    const o = ownerPick(me()), d = dialog("Who takes this on?", h("p", {}, t.title), field("Owner", o), h(".row", {}, h("button.btn.go", {onclick: run(async () => { await save(t, {owner: o.value, status}); d.close(); })}, "Give it"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
+  }
+  function card(t) {
+    const late = t.due && t.due < now && !["done", "dropped"].includes(t.status);
+    const el = h(".t", {role: "button", tabindex: "0", draggable: true, onclick: () => S.openItem(t.id), onkeydown: e => { if (e.key === "Enter") S.openItem(t.id); }}, h("span", {}, t.title), h(".row", {}, face(t.owner, true), t.owner !== "unassigned" && h("span", {}, person(t.owner)), t.due && h("span.pill" + (late ? ".bad" : ""), {}, day(t.due)), t.project && h("span.pill", {}, t.project)));
+    el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", t.id); e.dataTransfer.effectAllowed = "move"; el.classList.add("drag"); });
+    el.addEventListener("dragend", () => el.classList.remove("drag"));
+    return el;
+  }
+  function draw() {
+    seen = {who: who.value, project: proj.value};
+    const show = tasks.filter(t => (!who.value || t.owner === who.value) && (!proj.value || t.project === proj.value));
+    board.replaceChildren(...COLS.map(([id, name]) => {
+      const mine = show.filter(t => t.status === id).sort((a, b) => id === "done" ? b.id.localeCompare(a.id) : (a.due || "9").localeCompare(b.due || "9")), cut = id === "done" ? mine.slice(0, 12) : mine;
+      const col = h("section.col", {"aria-label": name, "data-status": id}, h("header", {}, name, h("span.mute", {}, mine.length)), cut.map(card), mine.length > cut.length && h("p.small.mute", {style: "padding:4px 6px"}, `${mine.length - cut.length} older ones are in Knowledge`));
+      col.addEventListener("dragover", e => { if (e.dataTransfer.types.includes("text/plain")) { e.preventDefault(); col.classList.add("over"); } });
+      col.addEventListener("dragleave", e => { if (!col.contains(e.relatedTarget)) col.classList.remove("over"); });
+      col.addEventListener("drop", e => { e.preventDefault(); col.classList.remove("over"); const t = tasks.find(x => x.id === e.dataTransfer.getData("text/plain")); if (t) move(t, id); });
+      return col;
+    }));
+  }
+  who.onchange = proj.onchange = draw; draw();
+  const title = h("input", {placeholder: "Add a task and press Enter", "aria-label": "New task", required: true}), owner = !worker && ownerPick(me(), {"aria-label": "Owner", style: "width:auto"}), due = h("input", {type: "date", "aria-label": "Due", style: "width:auto"});
+  const add = !worker && h("form.row", {onsubmit: run(async () => { tasks.push(await api("POST", "tasks", {title: title.value, owner: owner.value, due: due.value || null, project: proj.value})); title.value = due.value = ""; draw(); title.focus(); })}, h(".grow", {style: "min-width:240px"}, title), owner, due, h("button.btn.go", {type: "submit"}, "Add"));
+  return h(".page.wide", {}, head(worker ? "My tasks" : "Board", worker ? "Open a task to change where it stands." : "Drag a card to move it, or open it. Tasks from meeting notes land here by themselves.", !worker && h(".row", {}, who, proj)), add, board);
+}
+
+export function openTask(it) {
+  const t = it.raw, boss = runs(t), mine = t.owner === me();
+  const title = h("textarea", {value: t.title, rows: "2", "aria-label": "Title", style: "min-height:68px;font-weight:600"}), status = pick(S.me.statuses.map(s => [s, NAMES[s]]), t.status), owner = ownerPick(t.owner), due = h("input", {type: "date", value: t.due || ""}), proj = projects(t.project), note = h("textarea", {placeholder: "Add a note", style: "min-height:60px"});
+  const lvl = can("manage_people") && levels(t.access), topics = topicPick(t.topics);
+  const save = run(async () => {
+    const d = {}, put = (k, v, old) => { if (v !== old) d[k] = v; };
+    put("status", status.value, t.status);
+    if (note.value.trim()) d.notes = note.value.trim();
+    if (boss) { put("title", title.value.trim(), t.title); put("owner", owner.value, t.owner); put("due", due.value || null, t.due || null); put("project", proj.value, t.project || ""); if (lvl) put("access", lvl.value, t.access); if (topics.values().join() !== (t.topics || []).join()) d.topics = topics.values(); }
+    if (d.status && d.status !== "unassigned" && (d.owner || t.owner) === "unassigned") throw new Error("Choose an owner first");
+    if (d.owner === "unassigned") d.status = "unassigned";
+    if (Object.keys(d).length) { await api("PATCH", "tasks/" + t.id, d); toast("Saved"); }
+    el.close(); S.refresh();
+  });
+  const el = sheet(boss ? "Task" : t.title, boss && title, h(".row", {style: "align-items:end"}, h(".grow", {}, field("Status", status)), boss && h(".grow", {}, field("Owner", owner))), boss && h(".row", {style: "align-items:end"}, h(".grow", {}, field("Due", due)), h(".grow", {}, field("Project", proj))),
+    !boss && h("p.mute", {}, `${person(t.owner)}${t.due ? ", due " + day(t.due) : ""}`), boss && S.me.topics.length > 0 && h("div", {}, h("b.small", {}, "Topics"), topics), lvl && field("Who can see it", lvl),
+    (boss || mine) && field("Note", note), (boss || mine) && h(".row", {}, h("button.btn.go", {onclick: save}, "Save"), can("delete") && h("button.btn.bad", {style: "margin-left:auto", onclick: () => sure("Delete this task?", t.title, "Delete", async () => { await api("DELETE", "tasks/" + t.id); S.refresh(); })}, "Delete")),
+    it.body && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "From the notes"), h(".doc", {}, md(it.body))), links(it), history(it));
+}
+export const links = it => it.links?.length > 0 && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "Linked"), h(".list", {}, it.links.map(l => h("button", {onclick: () => S.openItem(l.id)}, h("span.grow", {}, l.title), h("span.small.mute", {}, l.kind)))));
+const history = it => it.history?.length > 0 && h("details", {}, h("summary", {}, "History"), h(".list.small", {}, it.history.slice().reverse().map(x => h("div", {}, h("span.mute", {}, x.date), h("span.grow", {}, x.note || `${NAMES[x.from] || "New"} to ${NAMES[x.to] || x.to}`)))));
+
+// ---- meetings ----
+export async function meetingsView() {
+  const all = await api("GET", "meetings"), q = h("input", {placeholder: "Filter by title, person or project", "aria-label": "Filter"}), out = h("div");
+  const draw = () => {
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = all.filter(m => { const s = [m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
+    out.replaceChildren(...hit.slice(0, 200).map(m => h("button.item", {onclick: () => S.openItem(m.id)}, h("div", {}, h("b", {}, m.title), h("p", {}, [day(m.date) || "No date", (m.attendees || []).map(person).join(", ")].filter(Boolean).join(". "))),
+      h(".row.small.mute", {}, m.tasks_extracted?.length > 0 && many(m.tasks_extracted.length, "task"), m.decisions_drafted?.length > 0 && h("span.pill", {}, many(m.decisions_drafted.length, "decision"))))));
+    if (!hit.length) out.replaceChildren(empty(all.length ? "No meeting matches that." : "No meetings yet. Paste a Gemini note, drop the file, or connect the folder they are saved in."));
+  };
+  q.oninput = draw; draw();
+  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste a note"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), all.length > 6 && q, out);
+}
+
+// ---- decisions ----
+const SECTIONS = [["decision", "What was decided"], ["reasons", "Why"], ["rejected", "What was turned down"], ["context", "Background"], ["revisit_if", "Look at it again if"]];
+const part = (body, label) => { const v = (body.match(new RegExp(`\\*\\*${label}\\.\\*\\* ([\\s\\S]*?)(?=\\n\\*\\*[A-Z][^*]*\\.\\*\\* |$)`)) || [])[1]?.trim() || ""; return v === "not recorded" ? "" : v; };
+
+export function decisionForm(d, {title, go, send}) {
+  const body = d.body || "", val = {decision: part(body, "Decision") || d.decision, reasons: part(body, "Reasons") || d.reasons, rejected: part(body, "Rejected alternatives"), context: part(body, "Context"), revisit_if: part(body, "Revisit if")};
+  const name = h("input", {value: d.title || ""}), by = h("input", {value: d.decided_by === "team" ? "" : person2(d.decided_by), placeholder: S.me.person.name, list: "people-names"}), proj = projects(d.project === "company" ? "" : d.project), tags = topicPick(d.tags || []), lvl = levels(d.access || "staff");
+  const areas = SECTIONS.map(([k, label]) => [k, h("textarea", {value: val[k] || "", style: k === "decision" || k === "reasons" ? "" : "min-height:44px"}), label]);
+  const el = dialog(title, field("Title", name), ...areas.slice(0, 2).map(([, a, l]) => field(l, a)), h("div", {}, h("b.small", {}, "Topics, at least one"), tags),
+    h(".row", {style: "align-items:end"}, h(".grow", {}, field("Decided by", by)), h(".grow", {}, field("Project", proj)), h(".grow", {}, field("Who can see it", lvl))), h("datalist", {id: "people-names"}, S.me.people.map(p => h("option", {value: p.name}))),
+    h("details", {}, h("summary", {}, "More detail"), h(".stack", {style: "margin-top:12px"}, areas.slice(2).map(([, a, l]) => field(l, a)))),
+    h(".row", {}, h("button.btn.go", {onclick: run(async () => {
+      if (!tags.values().length) throw new Error("Choose at least one topic, so this can be found later");
+      await send({title: name.value.trim(), decided_by: by.value.trim(), project: proj.value, tags: tags.values(), access: lvl.value, ...Object.fromEntries(areas.map(([k, a]) => [k, a.value.trim()]))}); el.close(); S.refresh();
+    })}, go), h("button.btn", {onclick: () => el.close()}, "Cancel")));
+}
+const person2 = id => id ? person(id) : "";
+export const confirmDraft = d => decisionForm(d, {title: "Confirm this decision", go: "Confirm", send: async x => { const r = await api("POST", `decisions/${d.id}/confirm`, x); toast(`Recorded as ${r.id}`); }});
+export const replaceDecision = d => decisionForm({...d, title: "", decision: "", reasons: "", body: ""}, {title: `Replace ${d.id}`, go: "Replace", send: async x => { const r = await api("POST", `decisions/${d.id}/replace`, x); toast(`${r.id} replaces ${d.id}`); }});
+const record = () => decisionForm({decided_by: me()}, {title: "Record a decision", go: "Save", send: async x => {
+  x.decided_by ||= S.me.person.name;
+  const d = await api("POST", "decisions", {...x, source: "added by hand"});
+  if (S.me.person.tier === "c-suite" || [me(), S.me.person.name].includes(x.decided_by)) { const r = await api("POST", `decisions/${d.id}/confirm`, {}); toast(`Recorded as ${r.id}`); } else toast("Saved as a draft. The person who decided confirms it.");
+}});
+
+export async function decisionsView() {
+  const {decisions, drafts} = await api("GET", "decisions"), q = h("input", {placeholder: "Filter by words, topic or person", "aria-label": "Filter"}), out = h("div"), mine = drafts.filter(d => d.mine), rest = drafts.filter(d => !d.mine);
+  const draw = () => {
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = decisions.filter(d => { const s = [d.id, d.title, d.decision, d.reasons, d.project, person2(d.decided_by), ...d.tags].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
+    out.replaceChildren(...hit.map(d => h("button.item", {onclick: () => S.openItem(d.id)}, h("div", {}, h(".row", {}, h("b", {}, d.title), !d.status.startsWith("active") && h("span.pill", {}, d.status)), h("p", {}, `${d.id}. ${day(d.date)}, ${person2(d.decided_by) || "unknown"}. ${d.tags.join(", ")}`)), h("span.small.mute", {}, d.project))));
+    if (!hit.length) out.replaceChildren(empty(decisions.length ? "No decision matches that." : "No confirmed decisions yet."));
+  };
+  q.oninput = draw; draw();
+  const draft = d => h(".item", {}, h("button", {onclick: () => S.openItem(d.id)}, h("b", {}, d.title), h("p", {}, [day(d.date), d.decided_by && person2(d.decided_by), d.source].filter(Boolean).join(". "))), d.mine ? h("button.btn.go.small", {onclick: () => confirmDraft(d)}, "Check and confirm") : h("span.small.mute", {}, "waiting for " + (person2(d.decided_by) || "the C-suite")));
+  return h(".page", {}, head("Decisions", "What was decided, why, and by whom. A confirmed decision is never edited, only replaced.", S.me.clearance > 0 && h("button.btn", {onclick: record}, "Record a decision")),
+    mine.length > 0 && h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Waiting for you"), mine.map(draft)), rest.length > 0 && h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Waiting for others"), rest.map(draft)),
+    h("section", {}, h("h2", {style: "margin-bottom:10px"}, "Register"), decisions.length > 6 && q, out));
+}

@@ -1,0 +1,13 @@
+Title: [SAMPLE] Quick sync
+Date: 2026-12-09
+Attendees: Geoff, Hemanth, Sachin
+
+Summary
+SYNTHETIC SAMPLE. Short check-in on approvals.
+
+Status updates
+- [Hemanth] Approved the Ninja GPU purchase (done)
+- [Sachin] Checked disk quota on the Bali server (done)
+
+Next steps
+- [Priya] Draft the vendor email for the GPU order
