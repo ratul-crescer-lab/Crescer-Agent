@@ -26,7 +26,8 @@ export function svg(tag, attrs, ...kids) {
 
 const ICONS = {
   chat: "M4 5h16v11H9l-5 4z", board: "M4 4h4.5v16H4zM10 4h4.5v10H10zM16 4h4v13h-4z", meetings: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", decisions: "M5 12.5l4.5 4.5L19 7",
-  knowledge: "M6 6l12 2M6 6l3 12M18 8l-9 10M6 6h.01M18 8h.01M9 18h.01", bots: "M5 9h14v10H5zM12 9V5M9 13.5v1M15 13.5v1M12 4.5h.01", data: "M12 4v12M7 9l5-5 5 5M4 20h16", connect: "M9 15l6-6M10 6l2-2a4.2 4.2 0 0 1 6 6l-2 2M14 18l-2 2a4.2 4.2 0 0 1-6-6l2-2",
+  knowledge: "M6 6l12 2M6 6l3 12M18 8l-9 10M6 6h.01M18 8h.01M9 18h.01", wiki: "M12 6c-2-2-5-2-8-1v13c3-1 6-1 8 1m0-13c2-2 5-2 8-1v13c-3-1-6-1-8 1M12 6v13",
+  bots: "M5 9h14v10H5zM12 9V5M9 13.5v1M15 13.5v1M12 4.5h.01", data: "M12 4v12M7 9l5-5 5 5M4 20h16", connect: "M9 15l6-6M10 6l2-2a4.2 4.2 0 0 1 6 6l-2 2M14 18l-2 2a4.2 4.2 0 0 1-6-6l2-2",
   team: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M16 4.5a3.5 3.5 0 0 1 0 6M17.5 14.5c2.200.8 3.500 2.800 3.500 5.500", plus: "M12 5v14M5 12h14", send: "M12 19V5M6 11l6-6 6 6", stop: "M8 8h8v8H8z", folder: "M3 6h6l2 2.500h10V19H3z", menu: "M4 7h16M4 12h16M4 17h16",
 };
 export const icon = name => svg("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"}, svg("path", {d: ICONS[name]}));
@@ -114,7 +115,7 @@ export const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 export const empty = (text, ...kids) => h(".stack.tight", {style: "padding:26px 0;justify-items:start"}, h("p.mute", {}, text), ...kids);
 
 // ---- text with light formatting: paragraphs, lists, bold, code, tables, links, and [ids] that open the item ----
-const TOKEN = /\[(src-\d+:[^\]\n]{1,400}|(?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{4}|D-\d{3,}|src-\d+)\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{4}|D-\d{3,})\b|\*\*(.+?)\*\*|`([^`\n]+)`|(https?:\/\/[^\s)<>\]]+)/g;
+const TOKEN = /\[(src-\d+:[^\]\n]{1,400}|(?:problem|method|tool|client|project):[a-z0-9]+(?:-[a-z0-9]+)*|(?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{4}|D-\d{3,}|src-\d+)\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{4}|D-\d{3,})\b|\*\*(.+?)\*\*|`([^`\n]+)`|(https?:\/\/[^\s)<>\]]+)/g;
 export function inline(text) {
   const out = []; let at = 0;
   for (const m of text.matchAll(TOKEN)) {

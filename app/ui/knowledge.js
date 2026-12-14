@@ -2,8 +2,9 @@
 import {S, h, svg, api, enc, toast, run, copy, dialog, sheet, sure, field, pick, levels, topicPick, can, person, day, many, empty, md} from "./lib.js";
 import {head} from "./data.js";
 import {openTask, links, confirmDraft, replaceDecision} from "./work.js";
+import {mapLabels, placeNodes} from "./map-layout.js";
 
-const KIND = {card: "Document", meeting: "Meeting", task: "Task", decision: "Decision", "draft decision": "Draft decision", file: "File"};
+const KIND = {card: "Document", meeting: "Meeting", task: "Task", decision: "Decision", "draft decision": "Draft decision", file: "File", problem: "Problem", method: "Method", tool: "Tool", client: "Client", project: "Project"};
 
 // ---- any item, opened at the side ----
 export async function openItem(id) {
@@ -57,7 +58,7 @@ function addCard() {
 
 // ---- the page ----
 export async function knowledgeView(arg) {
-  const q = h("input", {placeholder: "Find a file, task, meeting or decision", "aria-label": "Search", type: "search"}), out = h("div"), tabs = h(".tabs", {role: "tablist"});
+  const q = h("input", {placeholder: "Search company knowledge", "aria-label": "Search", type: "search"}), out = h("div"), tabs = h(".tabs", {role: "tablist"});
   const TABS = [["topics", "Topics", topics], ["documents", "Documents", documents], ["map", "Map", map]];
   let at = TABS.some(t => t[0] === arg) ? arg : "topics", turn = 0, wait;
   const show = run(async () => {
@@ -68,7 +69,9 @@ export async function knowledgeView(arg) {
   });
   q.oninput = () => { clearTimeout(wait); wait = setTimeout(show, 220); };
   await show();
-  return h(".page", {}, head("Knowledge", "Everything the agent knows, and where each thing is kept.", can("add_record") && h("button.btn", {onclick: addCard}, "Note where something is")), q, tabs, out);
+  return h(".page", {}, head("Search records", "Find documents, topics, tasks and the records linked to them.",
+    h(".row", {}, h("button.btn", {onclick: () => S.go("wiki")}, "Open Wiki"),
+      can("add_record") && h("button.btn", {onclick: addCard}, "Note where something is"))), q, tabs, out);
 }
 
 const line = x => h("button.item", {onclick: () => S.openItem(x.id)}, h("div", {}, h("b", {}, x.title), x.note && h("p", {}, x.note), x.where && x.where !== x.note && h("p.small.mono", {}, x.where)), h("span.pill", {}, KIND[x.kind] || x.kind));
@@ -91,41 +94,83 @@ async function topics() {
     box.replaceChildren(h(".row", {}, h("button.link", {onclick: () => box.replaceChildren(list)}, "All topics"), h("h2", {}, t.topic)), t.meaning && h("p.mute", {style: "margin:4px 0 10px"}, t.meaning), ...rows.map(n => line({id: n.id, title: n.label, kind: n.type === "record" ? "card" : n.type, note: n.sub || ""})));
   });
   const list = h("div", {}, ts.map(t => h("button.item", {onclick: () => open(t)}, h("div", {}, h("b", {}, t.topic), t.meaning && h("p", {}, t.meaning)), h("span.small.mute", {}, many(t.items, "item")))),
-    S.me.topics.some(t => !have.has(t)) && h("p.small.mute", {style: "padding-top:14px"}, "Nothing yet under " + S.me.topics.filter(t => !have.has(t)).join(", ") + "."), S.me.clearance >= 2 && h("button.btn", {style: "margin-top:14px", onclick: addTag}, "Add a topic or project"));
+    S.me.topics.some(t => !have.has(t)) && h("p.small.mute", {style: "padding-top:14px"}, "Nothing yet under " + S.me.topics.filter(t => !have.has(t)).join(", ") + "."), S.me.clearance >= 2 && h("button.btn", {style: "margin-top:14px", onclick: () => addTag()}, "Add a topic or project"));
   box.append(list);
   return box;
 }
 
-function addTag() {
-  const name = h("input", {placeholder: "pipeline-inspection"}), kind = pick([["topic", "Topic"], ["project", "Project"]], "topic"), means = h("input", {placeholder: "What belongs under it"}), words = h("input", {placeholder: "pipeline, riser, flange"});
+export function addTag(given = "", givenKind = "topic") {
+  const name = h("input", {placeholder: "pipeline-inspection", value: given}), kind = pick([["topic", "Topic"], ["project", "Project"]], givenKind), means = h("input", {placeholder: "What belongs under it"}), words = h("input", {placeholder: "pipeline, riser, flange"});
   const d = dialog("Add a topic or project", h("p.mute", {}, "Files and tasks are filed under these names only, so things stay findable. The agent files new items by the words you list."), h(".row", {style: "align-items:end"}, h(".grow", {}, field("Name", name)), field("Kind", kind)), field("Meaning", means), field("Words that point to it", words),
     h(".row", {}, h("button.btn.go", {onclick: run(async () => { await api("POST", "tags", {tag: name.value, meaning: means.value, keywords: words.value.split(","), kind: kind.value}); d.close(); toast("Added"); S.reload(); })}, "Add"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
 }
 
 // ---- the map: what is linked to what ----
 async function map(focus) {
-  const g = await api("GET", "graph" + (focus ? "?focus=" + enc(focus) : "")), W = 1000, H = 620, wrap = h(".stack"), names = {topic: "Topics", person: "People", meeting: "Meetings", record: "Documents", task: "Tasks"};
-  if (g.nodes.length < 2) return empty("The map fills in as documents, meetings and tasks are added.");
-  const on = {topic: true, person: true, meeting: true, record: true, task: !!focus || g.nodes.length < 40}, pic = svg("svg", {class: "graph", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Map of linked items"}), key = h(".key");
-  const go = async f => wrap.replaceWith(await map(f));
-  function draw() {
-    const N = g.nodes.filter(n => on[n.type]).map((n, i) => ({...n, x: W / 2 + Math.cos(i * 2.4) * (40 + 14 * Math.sqrt(i) * 2), y: H / 2 + Math.sin(i * 2.4) * (40 + 14 * Math.sqrt(i) * 1.4), vx: 0, vy: 0})), by = new Map(N.map(n => [n.id, n])), E = g.edges.map(e => [by.get(e.s), by.get(e.t)]).filter(e => e[0] && e[1]);
-    // Linked things pull together, everything else pushes apart, and the moves get smaller each round. Fewer rounds on a big map, so the page never hangs.
-    const gap = .62 * Math.sqrt(W * H / Math.max(N.length, 1)), rounds = Math.min(300, Math.ceil(9e6 / (N.length * N.length + 1)));
-    for (let k = 0; k < rounds; k++) {
-      for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) { const a = N[i], b = N[j], dx = a.x - b.x || .1, dy = (a.y - b.y || .1) * 1.5, d2 = dx * dx + dy * dy, f = gap * gap / d2; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f; }
-      for (const [a, b] of E) { const dx = b.x - a.x, dy = b.y - a.y, f = Math.hypot(dx, dy) / gap * .5; a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f; }
-      const most = 60 * (1 - k / rounds) + .5;
-      for (const n of N) { n.vx += (W / 2 - 50 - n.x) * .35; n.vy += (H / 2 - n.y) * .6; const v = Math.hypot(n.vx, n.vy) || 1, m = Math.min(v, most) / v; n.x = Math.max(18, Math.min(W - 150, n.x + n.vx * m)); n.y = Math.max(18, Math.min(H - 16, n.y + n.vy * m)); n.vx = n.vy = 0; }
+  const g = await api("GET", "graph" + (focus ? "?focus=" + enc(focus) : "")), wrap = h(".stack");
+  const labels = {topic: "Topics", project: "Projects", person: "People", meeting: "Meetings", decision: "Decisions", task: "Tasks", record: "Documents",
+    folder: "Connected folders", problem: "Problems", method: "Methods", tool: "Tools", client: "Clients", location: "Locations"};
+  if (!g.nodes.length) return empty("The map fills in as the team adds knowledge.");
+  const types = new Set(g.nodes.map(n => n.type)), names = Object.keys(labels).filter(k => types.has(k));
+  const on = Object.fromEntries(names.map(k => [k, k !== "task" || !!focus || g.nodes.length < 40]));
+  const pic = svg("svg", {class: "graph", role: "group", "aria-label": "Map of linked items"});
+  const key = h(".key"), unlinked = h("div"), message = h("p.mute", {hidden: true}, "No connections match these filters.");
+  const canvas = document.createElement("canvas").getContext("2d");
+  const observer = new ResizeObserver(() => wrap.isConnected ? draw() : observer.disconnect());
+  const go = async f => { const next = await map(f); observer.disconnect(); wrap.replaceWith(next); };
+  const pickNode = async n => {
+    if (n.type === "topic" || n.type === "person" || (n.type === "project" && !n.page)) {
+      if (n.id !== focus) await go(n.id);
+    } else if (["problem", "method", "tool", "client", "project", "location"].includes(n.type)) {
+      await S.go("wiki", n.id);
+    } else {
+      await S.openItem(n.id);
     }
-    const label = n => n.type === "topic" || n.type === "person" || N.length < 45;
-    pic.replaceChildren(...E.map(([a, b]) => svg("line", {x1: a.x, y1: a.y, x2: b.x, y2: b.y})), ...N.map(n => {
-      const t = svg("text", {x: n.x + 11, y: n.y + 4}), full = svg("title", {}); full.textContent = n.label; t.textContent = label(n) ? n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label : "";
-      return svg("g", {tabindex: "0", role: "button", "aria-label": n.label, onclick: () => pickNode(n), onkeydown: e => { if (e.key === "Enter") pickNode(n); }}, full, svg("circle", {cx: n.x, cy: n.y, r: n.id === focus ? 12 : n.type === "topic" ? 9 : 6.5, class: "k-" + n.type}), t);
+  };
+  function draw() {
+    const nodes = g.nodes.filter(n => on[n.type]).map(n => ({...n, degree: 0}));
+    const by = new Map(nodes.map(n => [n.id, n]));
+    const edges = [];
+    const seen = new Set();
+    for (const edge of g.edges) {
+      const a = by.get(edge.s), b = by.get(edge.t);
+      if (!a || !b || a === b) continue;
+      const id = JSON.stringify([a.id, b.id].sort());
+      if (seen.has(id)) continue;
+      seen.add(id); edges.push([a, b]); a.degree++; b.degree++;
+    }
+    const linked = nodes.filter(n => n.degree || n.id === focus);
+    const other = nodes.filter(n => !n.degree && n.id !== focus);
+    pic.classList.toggle("graph-empty", !linked.length);
+    message.hidden = !!linked.length;
+    const details = h("details.graph-unlinked", {open: unlinked.querySelector("details")?.open},
+      h("summary", {}, `Unlinked records (${other.length})`),
+      h(".list", {}, other.map(n => h("button", {onclick: run(() => pickNode(n))}, n.label))));
+    unlinked.replaceChildren(...(other.length ? [details] : []));
+    for (const button of key.querySelectorAll("button[data-kind]")) {
+      button.setAttribute("aria-pressed", String(on[button.dataset.kind]));
+      button.classList.toggle("off", !on[button.dataset.kind]);
+    }
+    if (!linked.length) { pic.replaceChildren(); return; }
+    const W = Math.max(280, pic.clientWidth), H = Math.max(300, pic.clientHeight);
+    pic.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    placeNodes(linked, edges, W, H);
+    canvas.font = "13px Atkinson, sans-serif";
+    const tags = mapLabels(linked, W, H, text => canvas.measureText(text).width, focus);
+    pic.replaceChildren(...edges.map(([a, b]) => svg("line", {x1: a.x, y1: a.y, x2: b.x, y2: b.y})), ...linked.map(n => {
+      const place = tags.get(n.id);
+      const select = run(() => pickNode(n));
+      return svg("g", {tabindex: "0", role: "button", "aria-label": n.label, onclick: select,
+        onkeydown: e => { if (e.key === "Enter" || e.key === " ") select(e); }},
+      svg("title", {}, n.label), svg("circle", {cx: n.x, cy: n.y, r: n.id === focus ? 9 : n.type === "topic" ? 7 : 5.5, class: "k-" + n.type}),
+      ...(place ? [svg("text", {x: place.x, y: place.y}, place.title)] : []));
     }));
-    key.replaceChildren(...Object.keys(names).map(k => h("button" + (on[k] ? "" : ".off"), {"aria-pressed": String(on[k]), onclick: () => { on[k] = !on[k]; draw(); }}, svg("svg", {viewBox: "0 0 12 12"}, svg("circle", {cx: 6, cy: 6, r: 5.5, class: "k-" + k})), names[k])), focus ? h("button.link", {onclick: () => go("")}, "Whole map") : h("span.mute", {}, "Press a topic or person to see only what belongs to it"));
   }
-  const pickNode = run(async n => n.type === "topic" || n.type === "person" ? (n.id === focus ? null : go(n.id)) : S.openItem(n.id));
-  draw(); wrap.append(key, pic);
+  key.append(...names.map(k => h("button", {"data-kind": k, onclick: () => { on[k] = !on[k]; draw(); }},
+    svg("svg", {viewBox: "0 0 12 12"}, svg("circle", {cx: 6, cy: 6, r: 5.5, class: "k-" + k})), labels[k])),
+  focus ? h("button.link", {onclick: () => go("")}, "Whole map") : h("span.mute.small", {}, "Select a topic, project or person to focus the map."));
+  wrap.append(key, pic, message, unlinked);
+  observer.observe(pic);
+  requestAnimationFrame(() => { if (wrap.isConnected) draw(); });
   return wrap;
 }

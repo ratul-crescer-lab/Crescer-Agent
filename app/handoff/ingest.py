@@ -14,14 +14,29 @@ from .store import load_json, save_json, write_atomic
 SKIP = {"readme.md", "index.md"}
 
 
-def run_once(force=False, floors=None) -> dict:
-    """floors: {file name: level}. A note from a restricted folder never becomes visible below that level."""
+def hold(floors: dict) -> None:
+    """The meeting-notes bot is off: the notes wait in inbox/ unread. Remember each one's level now, so that when the bot is
+    switched back on a note from a restricted folder is still filed at that level, never below it."""
+    with core.LOCK:
+        path = core.data_dir() / "state.json"
+        state = load_json(path, {"files": {}, "runs": []})
+        for name, level in floors.items():
+            rec = state["files"].setdefault(name, {"hash": "", "status": "waiting", "failures": 0})
+            rec["floor"] = level
+            if rec.get("status") in ("done", "skipped"):
+                rec["hash"] = ""                                 # an edited note is read again when the bot comes back
+        save_json(path, state)
+
+
+def run_once(force=False, floors=None, only=None) -> dict:
+    """floors: {file name: level}. A note from a restricted folder never becomes visible below that level.
+    only: read just these inbox files (a note a person pasted or uploaded), leaving any others for the meeting-notes bot."""
     cfg, vault = core.config(), core.vault()
     state_path = core.data_dir() / "state.json"
     state = load_json(state_path, {"files": {}, "runs": []})
     pending = []
     for p in sorted([*(vault / "inbox").glob("*.txt"), *(vault / "inbox").glob("*.md")]):
-        if p.name.lower() in SKIP:
+        if p.name.lower() in SKIP or (only is not None and p.name not in only):
             continue
         data = p.read_bytes()
         fp = hashlib.sha256(data).hexdigest()[:16]
@@ -67,6 +82,8 @@ def run_once(force=False, floors=None) -> dict:
                 rec["error"] = repr(e)[:200]
                 failed.append((p.name, repr(e)[:120]))
             save_json(state_path, state)
+    for r in results:
+        core.log("ingest", f"{r['meeting']} filed. Tasks: {' '.join(r['created'] + r['updated'])[:120] or 'none'}. Decision drafts: {' '.join(r['decisions'])[:60] or 'none'}", "meeting-notes")
     decided = sum(len(r["decisions"]) for r in results)
     created = sum(len(r["created"]) for r in results)
     updated = sum(len(r["updated"]) for r in results)

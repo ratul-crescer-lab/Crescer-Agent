@@ -5,8 +5,8 @@ from pathlib import Path
 
 def send(message: str, outbox: Path, level: str = "staff", event: str = "ingest") -> None:
     print("[notify] " + message.replace("\n", "\n         "))
-    outbox.mkdir(parents=True, exist_ok=True)
-    (outbox / f"{datetime.now():%Y%m%d-%H%M%S-%f}.txt").write_text(message, encoding="utf-8")
+    from .store import write_atomic                              # GUARD: same rule as every other write, only inside the agent's own folders
+    write_atomic(outbox / f"{datetime.now():%Y%m%d-%H%M%S-%f}.txt", message)
     try:
         from . import channels
         channels.deliver(message, level, event)

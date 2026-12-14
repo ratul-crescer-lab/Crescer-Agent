@@ -1,6 +1,10 @@
-# Never tracked
-__pycache__/
+# Laptop-only, never tracked
+client_reports/
+.obsidian/
+.active-session
+node_modules/
+# MVP test output (synthetic data, regenerated on every run)
 app/sandbox/
-bootstrap-keys.txt
-*.env
-.env
+__pycache__/
+config.local.json
+handoff.env

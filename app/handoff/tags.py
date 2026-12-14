@@ -135,6 +135,6 @@ def approve(by, tag, meaning, keywords, kind="topic"):
         raise ValueError("tags.md has no table to add to")
     with core.LOCK:
         lines.insert(last + 1, row)
-        f.write_text("\n".join(lines), encoding="utf-8")
+        write_atomic(f, "\n".join(lines))
     core.audit(by["id"], "tag.approve", tag)
     return tag

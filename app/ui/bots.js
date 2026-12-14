@@ -8,6 +8,7 @@ const IDEAS = [
   {name: "Week in Review", job: "Writes the weekly summary for the C-suite.", personality: "Plain words, no filler. Leads with what changed.", tasks: ["Summarise what was finished this week", "List decisions made this week with their reasons", "List what is blocked and who can unblock it"], when: "every friday 4pm"},
   {name: "Onboarding Guide", job: "Answers new people's questions about where things are and who does what.", personality: "Patient and friendly. Explains terms the first time they come up.", tasks: [], when: ""},
 ];
+const MAY = {"note.add": "file meeting notes", "task.add": "add tasks", "task.update": "update tasks", "decision.draft": "draft decisions", "tag.propose": "suggest tags", "handoff.write": "write hand-overs", "library.propose": "propose library changes"};
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], cap = s => s[0].toUpperCase() + s.slice(1);
 
 // When it runs, chosen from menus. `.spec()` gives the text the scheduler reads.
@@ -28,14 +29,16 @@ function whenPick(spec = "") {
 }
 
 function editor(b, idea) {
-  const v = b || idea || {}, llm = !b || (b.kind || "llm") === "llm", ready = S.me.engines, first = b?.schedules?.[0];
+  const v = b || idea || {}, llm = !b || (b.kind || "llm") === "llm", librarian = b?.kind === "builtin:librarian";
+  const ready = S.me.engines.filter(e => !librarian || !e.external), first = b?.schedules?.[0];
   const name = h("input", {value: v.name || "", placeholder: "Deadline Watch"}), job = h("textarea", {value: v.job || "", style: "min-height:52px", placeholder: "What is it for, in a sentence"}), how = h("textarea", {value: v.personality || "", style: "min-height:52px", placeholder: "Short and factual"}), todo = h("textarea", {value: (v.tasks || []).join("\n"), placeholder: "One per line"}), mem = h("textarea", {value: v.memory || "", style: "min-height:52px", placeholder: "Anything it should always know"});
-  const eng = pick([["", "Whatever answers by default"], ...ready.map(e => [e.id, e.label + (e.ready ? "" : " (not connected)") + (e.external ? ", staff-level only" : "")])], v.backend || ""), lvl = levels(v.max_access || "staff"), when = whenPick(first ? first.spec : idea?.when || "");
+  const eng = pick([["", librarian ? "Available company or private model" : "Whatever answers by default"], ...ready.map(e => [e.id, e.label + (e.ready ? "" : " (not connected)") + (e.external ? ", staff-level only" : "")])], v.backend || ""), lvl = levels(v.max_access || "staff"), when = whenPick(first ? first.spec : idea?.when || "");
   const d = dialog(b ? "Change " + b.name : "New bot", !b && !idea && h("div", {}, h("p.small.mute", {style: "margin-bottom:7px"}, "Start from one of these, or fill it in yourself."), h(".row", {}, IDEAS.map(i => h("button.btn.small", {onclick: () => { d.close(); editor(null, i); }}, i.name)))),
     field("Name", name), field("Its job", job), llm && field("How it behaves", how), llm && field("What it does each time it runs", todo), field("When it runs", when, b?.schedules?.length > 1 ? `This changes its first schedule. It has ${b.schedules.length}.` : ""),
-    llm && h(".row", {style: "align-items:end"}, h(".grow", {}, field("Which AI", eng)), h(".grow", {}, field("May see up to", lvl))), llm && h("details", {}, h("summary", {}, "Things to remember"), h("div", {style: "margin-top:8px"}, mem)),
+    (llm || librarian) && h(".row", {style: "align-items:end"}, h(".grow", {}, field("Which AI", eng)), h(".grow", {}, field("May see up to", lvl))), llm && h("details", {}, h("summary", {}, "Things to remember"), h("div", {style: "margin-top:8px"}, mem)),
     h(".row", {}, h("button.btn.go", {onclick: run(async () => {
-      const x = {name: name.value.trim(), job: job.value.trim()}; if (llm) Object.assign(x, {personality: how.value.trim(), tasks: todo.value.split("\n"), backend: eng.value, model: eng.value === (b?.backend || "") ? b?.model || "" : "", max_access: lvl.value, memory: mem.value.trim()});
+      const x = {name: name.value.trim(), job: job.value.trim()}; if (llm || librarian) Object.assign(x, {backend: eng.value, model: eng.value === (b?.backend || "") ? b?.model || "" : "", max_access: lvl.value});
+      if (llm) Object.assign(x, {personality: how.value.trim(), tasks: todo.value.split("\n"), memory: mem.value.trim()});
       const spec = when.spec();
       if (!b) await api("POST", "bots", {...x, enabled: true, schedules: spec ? [{name: name.value.trim(), spec}] : []});
       else {
@@ -46,7 +49,7 @@ function editor(b, idea) {
     })}, b ? "Save" : "Create"), h("button.btn", {onclick: () => d.close()}, "Cancel"), b && can("delete") && h("button.btn.bad", {style: "margin-left:auto", onclick: () => sure(`Delete ${b.name}?`, "Its past reports stay in the folder.", "Delete", async () => { await api("DELETE", "bots/" + b.id); S.reload(); })}, "Delete")));
 }
 
-const result = r => [h(".row", {}, r.status === "ok" ? h("span.pill.ok", {}, "Done") : h("span.pill.bad", {}, "Not done"), h("span.small.mute", {}, ago(r.started))), h(".doc", {style: "max-height:none"}, md(r.output || r.error || "Nothing to report."))];
+const result = r => [h(".row", {}, r.quiet ? h("span.pill", {}, "Nothing new") : r.status === "ok" ? h("span.pill.ok", {}, "Done") : h("span.pill.bad", {}, "Not done"), h("span.small.mute", {}, ago(r.started))), h(".doc", {style: "max-height:none"}, md(r.output || r.error || "Nothing to report."))];
 async function reports(b) {
   const rs = await api("GET", `bots/${b.id}/runs`);
   sheet(b.name, rs.length ? rs.map(r => h(".stack.tight", {}, result(r))) : empty("It has not run yet."));
@@ -55,9 +58,14 @@ async function reports(b) {
 export async function botsView() {
   const bots = await api("GET", "bots"), boss = can("manage_bots"), any = S.me.engines.some(e => e.ready);
   const go = b => run(async e => { const t = e.currentTarget, was = t.textContent; t.textContent = "Working..."; try { const r = await api("POST", `bots/${b.id}/run`, {}); sheet(b.name, result(r)); S.drawSide(); } finally { t.textContent = was; } });
-  const row = b => h(".way", {"data-bot": b.id}, h("div", {}, h(".row", {}, h("h3", {}, b.name), b.enabled ? "" : h("span.pill", {}, "Off"), b.enabled && !b.ready && h("span.pill.warn", {}, b.why)), h("p", {}, b.job), h("p.small", {}, [b.schedules.filter(s => s.enabled).map(s => s.words).join(", ") || "Runs when asked", b.last && `last ran ${ago(b.last.started)}${b.last.status === "ok" ? "" : ", without success"}`].filter(Boolean).join(". "))),
+  const said = b => (b.last?.text || "").split("\n")[0];
+  const row = b => h(".way", {"data-bot": b.id}, h("div", {}, h(".row", {}, h("h3", {}, b.name), b.enabled ? "" : h("span.pill", {}, "Off"), b.enabled && !b.ready && h("span.pill.warn", {}, b.why), b.may?.length ? h("span.pill", {}, "Worker") : ""), h("p", {}, b.job),
+      h("p.small", {}, [b.schedules.filter(s => s.enabled).map(s => s.words).join(", ") || "Runs when asked", b.checked && "Checked " + ago(b.checked)].filter(Boolean).join(". ")),
+      b.last && h("p.small", {}, (b.last.status === "ok" ? "Last found, " : "Last try failed, ") + ago(b.last.started) + ": " + said(b)),
+      b.may?.length > 0 && h("p.small.mute", {}, "May " + b.may.map(a => MAY[a] || a).join(", ") + ". Never confirms, sends or shares.")),
     h(".row", {}, (b.kind || "llm") === "llm" && b.enabled && h("button.btn", {onclick: run(async () => { const c = await api("POST", "chats", {bot: b.id}); await S.go("chat", c.id); })}, "Chat"), can("run_bot") && b.enabled && h("button.btn", {onclick: go(b)}, "Run now"), h("button.btn", {onclick: run(() => reports(b))}, "Reports"),
+      h("button.btn", {onclick: () => sheet(b.name, h("p.small.mute.mono", {}, b.file), h(".doc", {style: "max-height:none"}, md(b.text)))}, "Its rules"),
       boss && h("button.btn", {onclick: () => editor(b)}, "Change"), boss && h("button.btn.quiet", {onclick: run(async () => { await api("PATCH", "bots/" + b.id, {enabled: !b.enabled}); S.reload(); })}, b.enabled ? "Turn off" : "Turn on")));
-  return h(".page", {}, head("Bots", "Each has one job. It looks things up and reports. It cannot change or send anything.", boss && h("button.btn.go", {onclick: () => editor()}, "New bot")),
-    !any && h(".panel", {}, h("p", {}, "No AI is connected, so only the built-in bots can run."), boss && h("button.btn", {style: "justify-self:start", onclick: () => S.go("connect")}, "Connect an AI")), h("div", {}, bots.map(row)), !bots.length && empty("No bots yet."));
+  return h(".page", {}, head("Bots", "The hands behind the grunt work. Each has one job, written in its own BOT.md. Workers file what they find; the rest look things up and report. None can confirm, send or share anything.", boss && h("button.btn.go", {onclick: () => editor()}, "New bot")),
+    !any && h(".panel", {}, h("p", {}, "No AI is connected. Meeting notes and the morning brief can still run."), boss && h("button.btn", {style: "justify-self:start", onclick: () => S.go("connect")}, "Connect an AI")), h("div", {}, bots.map(row)), !bots.length && empty("No bots yet."));
 }

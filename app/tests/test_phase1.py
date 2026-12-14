@@ -15,8 +15,6 @@ def fresh():
     (tmp / "root").mkdir()
     for c in COPY:
         src, dst = ROOT_SRC / c, tmp / "root" / c
-        if not src.exists():                                           # ACCESS.md is not in the public copy
-            continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src, dst) if src.is_dir() else shutil.copy(src, dst)
     os.environ.update(HANDOFF_ROOT=str(tmp / "root"), HANDOFF_DATA=str(tmp / "data"), HANDOFF_SEED_SAMPLES="1")

@@ -367,6 +367,56 @@ class TestData(App):
         self.assertEqual(self.call("x", "POST", "push", {"files": []}, headers={"X-Source": "wrong"})[0], 403)
         self.assertNotIn("key_hash", json.dumps(self.ok("geoff", "GET", "sources")))
 
+    @unittest.skipIf(os.name == "nt", "the read-only helper is for Linux servers")
+    def test_folder_on_a_server_over_ssh(self):
+        """Wall-e style: the app asks over SSH, the far side only lists and reads. The SSH step itself is replaced by running the helper here."""
+        from handoff import core, remote
+        script, key, held = APP / "helper" / "readonly_ssh.py", self.tmp / "agent_key", (core.config, remote._launch, remote.shutil.which)
+        key.write_text("not a real key", encoding="utf-8")
+
+        def here(c, command, timeout):
+            return subprocess.run([sys.executable, "-I", str(script), str(self.data)], capture_output=True, env=dict(os.environ, SSH_ORIGINAL_COMMAND=command), timeout=60)
+        base = core.config()
+        core.config = lambda: base | {"servers": {"wall-e": {"label": "Wall-e", "host": "wall-e", "user": "ratul", "key": str(key)}, "bad": {"host": "-oProxyCommand=x", "user": "u", "key": str(key)}}}
+        remote._launch, remote.shutil.which = here, lambda n: "/usr/bin/ssh"
+        try:
+            self.assertEqual([p["id"] for p in self.ok("geoff", "GET", "sources")["places"]], ["here", "wall-e"])       # a host that looks like an option is never offered
+            self.assertEqual(self.ok("ratul", "GET", "sources")["places"], [])
+            self.assertEqual(self.call("ratul", "GET", "browse?server=wall-e")[0], 403)
+            top = self.ok("geoff", "GET", "browse?server=wall-e")
+            self.assertEqual((top["host"], [d["path"] for d in top["dirs"]]), ("Wall-e", [str(self.data.resolve())]))
+            b = self.ok("geoff", "GET", "browse?server=wall-e&path=" + quote(str(self.data)))
+            self.assertEqual(([d["name"] for d in b["dirs"]], b["parent"]), (["lines", "reports"], ""))
+            for bad in ("/etc", "/", str(self.data) + "/../..", "relative"):
+                self.assertEqual(self.call("geoff", "POST", "sources/ssh", {"server": "wall-e", "path": bad})[0], 400, bad)
+            self.assertEqual(self.call("geoff", "POST", "sources/ssh", {"server": "nope", "path": str(self.data)})[0], 400)
+            self.assertEqual(self.call("pratyaksh", "POST", "sources/ssh", {"server": "wall-e", "path": str(self.data)})[0], 403)
+            s = self.ok("geoff", "POST", "sources/ssh", {"server": "wall-e", "path": str(self.data), "access": "leads"})
+            self.assertEqual((s["kind"], s["host"], s["files"], s["readable"]), ("ssh", "Wall-e", 2, 1))                  # key files are never listed
+            self.assertEqual(self.call("geoff", "POST", "sources/ssh", {"server": "wall-e", "path": str(self.data)})[0], 400)    # not twice
+            hit = self.ok("pratyaksh", "GET", "search?q=dredging%20berth")[0]
+            self.assertIn("berth seven", self.ok("pratyaksh", "GET", "item/" + quote(hit["id"], safe=""))["text"])
+            self.assertEqual(self.ok("ratul", "GET", "search?q=dredging%20berth"), [])
+            self.assertEqual(self.call("geoff", "GET", "item/" + quote(f"{s['id']}:id_rsa", safe=""))[0], 404)
+            self.assertEqual(self.call("geoff", "POST", f"sources/{s['id']}/refresh", {})[0], 200)
+            for cmd in ("ls /", "dirs " + "L2V0Yw==", "files L2V0Yw==", "rm -rf /"):                                         # the key itself can do nothing else
+                r = here(None, cmd, 5)
+                self.assertEqual((r.returncode, r.stdout), (3, b""), cmd)
+            self.assertFalse(any(x in (r.stderr or b"").decode() for x in ("Traceback",)))
+            (self.tmp / "outside.txt").write_text("secret", encoding="utf-8")
+            try:
+                os.symlink(self.tmp / "outside.txt", self.data / "reports" / "link.md")
+                self.assertNotIn("link.md", json.dumps(remote.files("wall-e", str(self.data))))
+            except OSError:
+                pass
+            self.ok("geoff", "DELETE", "sources/" + s["id"])
+            self.assertTrue((self.data / "reports" / "harbour plan.md").exists())
+            remote._launch = lambda c, command, timeout: subprocess.CompletedProcess([], 255, b"", b"ratul@wall-e: Permission denied (publickey).")
+            self.assertIn("did not accept the agent's key", self.call("geoff", "GET", "browse?server=wall-e")[1]["error"])
+        finally:
+            core.config, remote._launch, remote.shutil.which = held
+            (self.data / "reports" / "link.md").unlink(missing_ok=True)
+
 
 class TestDrive(App):
     def test_shared_folder_and_gemini_note(self):
@@ -400,6 +450,52 @@ class TestDrive(App):
             self.assertEqual(self.core.read_secret("google"), {})
         finally:
             drive.request, drive._token = real, tok
+
+    def test_sign_in_with_an_account_reads_only_meeting_notes(self):
+        """An executive signs in once. The agent looks for Gemini notes by name, wherever they are stored, and lists nothing else."""
+        from urllib.parse import parse_qs, urlparse
+        from handoff import drive
+        note = note_with("Book the harbour crane for Tuesday")
+        calls = []
+
+        def fake(url, data=None, headers=None, raw=False, hosts=None, form=False, **k):
+            calls.append((url, data)); self.assertEqual(hosts, drive.HOSTS)
+            if url == drive.TOKEN_URI:
+                if data["grant_type"] == "authorization_code":
+                    self.assertEqual((data["code"], data["redirect_uri"]), ("C0DE", drive.REDIRECT))
+                    self.assertTrue(data["code_verifier"])
+                    return {"access_token": "A", "refresh_token": "R", "expires_in": 3600}
+                self.assertEqual(data["refresh_token"], "R")
+                return {"access_token": "A2", "expires_in": 3600}
+            if "/about" in url:
+                return {"user": {"emailAddress": "geoff@crescer.example"}}
+            if raw:
+                return note.encode()
+            self.assertIn(quote("name contains 'Notes by Gemini'"), url)                  # only notes are asked for
+            return {"files": [{"id": "N2", "name": "Bhumi standup - 2026_12_11 - Notes by Gemini", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-12-11T00:00:00Z"}]}
+        real = drive.request
+        drive.request = fake
+        drive._tok.clear()
+        try:
+            client = json.dumps({"installed": {"client_id": "id.apps.googleusercontent.com", "client_secret": "s3cret"}})
+            self.assertEqual(self.call("ratul", "POST", "drive/signin", {"client_file": client})[0], 403)
+            self.assertEqual(self.call("geoff", "POST", "drive/signin", {"client_file": "{}"})[0], 400)
+            url = self.ok("geoff", "POST", "drive/signin", {"client_file": client, "access": "staff"})["url"]
+            q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+            self.assertEqual((q["redirect_uri"], q["scope"], q["access_type"], q["code_challenge_method"]), (drive.REDIRECT, drive.SCOPE, "offline", "S256"))
+            self.assertEqual(self.call("geoff", "POST", "drive/signin/finish", {"address": drive.REDIRECT + "?state=wrong&code=C0DE"})[0], 400)
+            self.assertEqual(self.call("geoff", "POST", "drive/signin/finish", {"address": drive.REDIRECT + "?error=access_denied&state=" + q["state"]})[0], 400)
+            st = self.ok("geoff", "POST", "drive/signin/finish", {"address": f"{drive.REDIRECT}?state={q['state']}&code=C0DE&scope=x"})
+            self.assertEqual((st["email"], st["mode"], st["reads"], st["source"]["files"]), ("geoff@crescer.example", "account", "notes", 1))
+            self.assertNotIn("s3cret", json.dumps(st)); self.assertNotIn('"R"', json.dumps(st))
+            self.assertTrue(any(t["title"] == "Book the harbour crane for Tuesday" for t in self.ok("ratul", "GET", "tasks")))
+            self.assertIn("new notes in Google Drive", (self.core.vault() / "bots" / "meeting-notes" / "runs.md").read_text(encoding="utf-8"))   # credited to the bot
+            self.assertEqual(self.call("geoff", "POST", "drive/signin/finish", {"address": f"{drive.REDIRECT}?state={q['state']}&code=C0DE"})[0], 400)   # used once
+            drive._tok.clear()
+            self.assertEqual(drive._token(self.core.read_secret("google")), "A2")                                  # the lasting sign-in renews itself
+        finally:
+            drive.request = real
+            drive._tok.clear()
 
 
 class TestOwnAgent(App):
@@ -509,6 +605,520 @@ class TestServer(App):
         self.assertEqual(self.ok("geoff", "POST", f"bots/{b['id']}/run", {})["status"], "ok")
         self.assertFalse([t for t in self.ok("geoff", "GET", "tasks") if t["title"] == "Bot made this"])
         self.assertEqual(self.call("ratul", "POST", "bots", {"name": "x", "job": "y"})[0], 403)
+
+
+class TestBotsAreFiles(App):
+    """A bot is bots/<id>/BOT.md. Editing the file changes the bot; bookkeeping stays out of the folder."""
+    ai_on = False
+
+    def test_bot_md_is_the_bot(self):
+        from handoff import bots
+        f = self.core.vault() / "bots" / "meeting-notes" / "BOT.md"
+        self.assertTrue(f.exists())
+        text = f.read_text(encoding="utf-8")
+        for words in ("## Job", "## Each run", "workflows/meeting-to-board/CONTEXT.md", "`note.add`"):
+            self.assertIn(words, text)
+        self.assertNotIn("next_run", text)                                                 # bookkeeping is not in the folder
+        f.write_text(text.replace("Careful and literal.", "Careful, literal and brief."), encoding="utf-8")
+        b = next(x for x in self.ok("geoff", "GET", "bots") if x["id"] == "meeting-notes")
+        self.assertTrue(b["personality"].startswith("Careful, literal and brief."))
+        self.assertTrue(b["schedules"][0]["next_run"])
+        self.assertIn("note.add", b["may"])
+        self.ok("geoff", "PATCH", "bots/meeting-notes", {"job": "Reads notes."})
+        self.assertIn("Careful, literal and brief.", f.read_text(encoding="utf-8"))          # a save keeps what was written by hand
+
+    def test_a_bot_may_not_do_what_needs_confirm(self):
+        self.assertEqual(self.call("geoff", "POST", "bots", {"name": "Sneaky", "job": "x", "may": ["decision.confirm"]})[0], 400)
+        self.assertEqual(self.call("geoff", "POST", "bots", {"name": "Sneaky", "job": "x", "may": ["format.disk"]})[0], 400)
+        self.assertEqual(self.ok("geoff", "POST", "bots", {"name": "Filer", "job": "x", "may": ["task.add"]})["may"], ["task.add"])
+        self.ok("geoff", "DELETE", "bots/filer")
+        self.assertFalse((self.core.vault() / "bots" / "filer" / "BOT.md").exists())
+
+    def test_old_bot_json_is_turned_into_bot_md(self):
+        from handoff import bots
+        d = self.core.vault() / "bots" / "old-timer"
+        d.mkdir(parents=True)
+        (d / "bot.json").write_text(json.dumps({"id": "old-timer", "name": "Old Timer", "kind": "llm", "job": "Says hello.", "personality": "", "tasks": ["Greet"], "enabled": False,
+                                                "max_access": "staff", "memory": "Likes tea.", "schedules": [{"id": "s1", "name": "Daily", "spec": "every day 9am", "task": "", "enabled": True, "next_run": "2026-12-13T09:00:00", "failures": 1}]}), encoding="utf-8")
+        b = bots.get("old-timer")
+        self.assertEqual((b["job"], b["tasks"], b["memory"], b["schedules"][0]["next_run"], b["schedules"][0]["failures"]), ("Says hello.", ["Greet"], "Likes tea.", "2026-12-13T09:00:00", 1))
+        self.assertFalse((d / "bot.json").exists())
+        self.assertTrue((d / "BOT.md").exists() and (d / "memory.md").exists())
+        self.assertIn('may: []', (d / "BOT.md").read_text(encoding="utf-8"))                 # what it may write is in the file, not only in the code
+
+    def test_meeting_notes_bot_files_a_new_note_and_stays_quiet_after(self):
+        from handoff import bots
+        bots.run(bots.get("meeting-notes"))                                                 # anything left from the samples
+        runs = self.core.vault() / "bots" / "meeting-notes" / "runs.md"
+        before = runs.read_text(encoding="utf-8") if runs.exists() else ""
+        (self.core.vault() / "inbox" / "Crane sync - 2026_12_12 - Notes by Gemini.md").write_text(note_with("Book the floating crane for Thursday"), encoding="utf-8")
+        r = bots.run(bots.get("meeting-notes"), trigger="schedule")
+        self.assertEqual(r["status"], "ok")
+        self.assertIn("1 meeting(s)", r["output"])
+        self.assertTrue(any(t["title"] == "Book the floating crane for Thursday" for t in self.ok("ratul", "GET", "tasks")))
+        after = runs.read_text(encoding="utf-8")
+        self.assertEqual(len(after.splitlines()) - len(before.splitlines()), 1 + (0 if before else 4))
+        again = bots.run(bots.get("meeting-notes"), trigger="schedule")
+        self.assertTrue(again.get("quiet"))
+        self.assertEqual(runs.read_text(encoding="utf-8"), after)                          # a quiet run leaves no trace
+        f = self.core.vault() / "bots" / "meeting-notes" / "BOT.md"
+        f.write_text(f.read_text(encoding="utf-8").replace('"note.add", ', ""), encoding="utf-8")
+        self.assertEqual(bots.run(bots.get("meeting-notes"))["status"], "blocked")         # its BOT.md no longer allows it
+        f.write_text(f.read_text(encoding="utf-8").replace('"may": [', '"may": ["note.add", '), encoding="utf-8")
+
+
+class TestNeedsYou(App):
+    """One list of what waits for a person, and decisions read before acting."""
+
+    def test_one_list_of_what_waits(self):
+        d = self.ok("ratul", "POST", "decisions", {"title": "Use the small boat for the reef", "decision": "Small boat only", "decided_by": "Ratul", "source": "chat"})
+        mine = self.ok("ratul", "GET", "needs")
+        self.assertIn(d["id"], [x["id"] for x in mine if x["kind"] == "decision" and x["mine"]])
+        self.assertNotIn(d["id"], [x["id"] for x in self.ok("pratyaksh", "GET", "needs")])          # not theirs to confirm
+        self.assertIn(d["id"], [x["id"] for x in self.ok("geoff", "GET", "needs")])                 # the C-suite may confirm any draft
+        t = self.ok("geoff", "POST", "tasks", {"title": "Check the tide gauge", "owner": "ratul"})
+        self.ok("geoff", "PATCH", "tasks/" + t["id"], {"review": "needs-review"})
+        self.assertIn(t["id"], [x["id"] for x in self.ok("ratul", "GET", "needs")])
+        self.assertEqual(self.call("ratul", "PATCH", "tasks/" + t["id"], {"review": "needs-review"})[0], 403)   # the owner can only mark it checked
+        self.ok("ratul", "PATCH", "tasks/" + t["id"], {"review": "reviewed"})
+        self.assertNotIn(t["id"], [x["id"] for x in self.ok("ratul", "GET", "needs")])
+        from handoff import tags
+        self.ok("ratul", "POST", "decisions/" + d["id"] + "/confirm", {"tags": tags.approved_topics()[:1]})
+        self.assertNotIn(d["id"], [x["id"] for x in self.ok("ratul", "GET", "needs")])
+        from handoff import tags
+        tags.propose(self.by["ratul"], "tide-gauges", "Check the tide gauge")
+        self.assertIn("tag:tide-gauges", [x["id"] for x in self.ok("geoff", "GET", "needs")])
+
+    def test_chat_is_given_the_decisions_on_its_topic(self):
+        from handoff import tags
+        topic, info = next((k, v) for k, v in tags.load()["topics"].items() if v["keywords"])
+        d = self.ok("geoff", "POST", "decisions", {"title": "Keep raw files where they are", "decision": "Raw files stay on the server", "reasons": "They can be made again",
+                                                  "decided_by": "Geoff", "source": "chat", "tags": [topic], "revisit_if": "the disk fills"})
+        r = self.ok("geoff", "POST", "decisions/" + d["id"] + "/confirm", {})
+        self.say("geoff", "Should we move the " + info["keywords"][0] + " somewhere else?", script=["Not without checking " + r["id"] + "."])
+        sent = FakeAI.seen[-1]["messages"][-1]["content"]
+        self.assertIn("Decisions already made on this", sent)
+        self.assertIn(f"[{r['id']}]", sent)
+        self.assertIn("They can be made again", sent)
+
+
+class TestDirectory(App):
+    """Where things are, answered from the file lists alone."""
+
+    def test_where_are_the_s7k_files(self):
+        root = self.tmp / "bathy"
+        for rel in ("raw/2025/line_001/a.s7k", "raw/2025/line_001/b.s7k", "raw/2025/line_002/c.s7k", "processed/grid.las", "readme.md"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(b"\0" * 100)
+        s = self.ok("geoff", "POST", "sources/host", {"path": str(root), "access": "leads", "name": "Bathymetry"})
+        page = self.root / "wiki" / "locations" / f"{s['id']}.md"
+        self.assertIn("| .s7k | 3 |", page.read_text(encoding="utf-8"))
+        self.assertNotIn("Bathymetry", (self.root / "wiki" / "locations" / "INDEX.md").read_text(encoding="utf-8"))   # leads only, so not in the open index
+
+        asked = len(FakeAI.seen)
+        _, m, _ = self.say("pratyaksh", "Where are the S7K files?")
+        self.assertEqual(len(FakeAI.seen), asked)                                     # no AI was asked
+        self.assertEqual(m["engine"], "Directory (no AI)")
+        self.assertIn(".s7k files", m["text"]); self.assertIn("raw/2025", m["text"]); self.assertIn(str(root), m["text"])
+        self.assertIn(s["card"], [x["id"] for x in m["sources"]])
+        _, m, _ = self.say("pratyaksh", "which folder has the processed stuff?")
+        self.assertIn("`processed`", m["text"])
+
+        _, m, _ = self.say("ratul", "Where are the S7K files?", script=["I do not know where they are."])
+        self.assertNotIn("raw/2025", m["text"])                                       # a member cannot see a leads folder, so the AI answers instead
+        from handoff import actions
+        r, _ = actions.run(actions.ctx(self.by["pratyaksh"]), "where", {"what": "las"})
+        self.assertIn("processed", r.text)
+
+        self.ok("geoff", "DELETE", "sources/" + s["id"])
+        self.assertFalse(page.exists())
+
+
+class LibrarianApp(App):
+    def library_needs(self, who):
+        return [item for item in self.ok(who, "GET", "needs") if item["kind"] == "library"]
+
+    def check_source(self, source, *links):
+        FakeAI.script[:] = [json.dumps({"links": links})]
+        return self.ok("geoff", "POST", "bots/librarian/run", {"task": source})
+
+
+class TestLibrarian(LibrarianApp):
+    def test_proposes_exact_evidence_once_and_lead_can_publish_and_undo(self):
+        bot = next(b for b in self.ok("geoff", "GET", "bots") if b["id"] == "librarian")
+        self.assertFalse(bot["enabled"])
+        self.assertTrue(bot["schedules"])
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True, "backend": "claude"})
+        evidence = "A running median solved the harbour stripe."
+        source = self.ok("geoff", "POST", "cards", {"title": "Harbour trial", "type": "doc", "summary": evidence,
+                         "location": {"kind": "server", "path": "synthetic.txt"}, "date": "2026-12-08"})
+        problem, method = "problem:harbour-stripe", "method:running-median"
+        link = {"from": {"id": problem, "title": "Harbour stripe"}, "to": {"id": method, "title": "Running median"},
+                "kind": "solved by", "quote": evidence}
+        invented = link | {"quote": "The running median never solved the harbour stripe."}
+        unsupported = link | {"to": {"id": "method:imaginary", "title": "Imaginary"}}
+        self.assertEqual(self.check_source(source["id"], link, invented, unsupported)["status"], "ok")
+        self.assertEqual(len(FakeAI.seen), 1)
+        self.assertTrue(self.check_source(source["id"], link)["quiet"])
+        self.assertEqual(len(FakeAI.seen), 1)
+        self.assertEqual(self.library_needs("ratul"), [])
+        proposal, = self.library_needs("pratyaksh")
+        self.assertEqual(len(proposal["links"]), 1)
+        self.assertEqual(proposal["links"][0]["quote"], evidence)
+        path = "library/proposals/" + proposal["id"] + "/review"
+        self.assertEqual(self.call("ratul", "POST", path, {"approve": True})[0], 404)
+        self.assertEqual(self.call("ratul", "GET", "item/" + quote(problem))[0], 404)
+        approved = self.ok("pratyaksh", "POST", path, {"approve": True})
+        opened = self.ok("ratul", "GET", "item/" + quote(problem))
+        self.assertIn(evidence, opened["facts"][0][1])
+        self.assertEqual(self.call("pratyaksh", "POST", path, {"approve": True})[0], 404)
+        edges = self.root / "wiki" / "graph" / "edges.csv"
+        self.assertIn(problem, edges.read_text(encoding="utf-8"))                       # publishing rebuilds wiki/graph at once
+
+        repeat = self.ok("geoff", "POST", "cards", {"title": "Harbour follow-up", "type": "doc", "summary": evidence,
+                         "location": {"kind": "server", "path": "synthetic-followup.txt"}})
+        repeat_link = link | {"from": {"id": problem}, "to": {"id": method}}
+        self.check_source(repeat["id"], repeat_link)
+        repeated, = self.library_needs("pratyaksh")
+        self.assertEqual(repeated["links"][0]["from"], problem)
+        self.ok("pratyaksh", "POST", "undo/" + approved["undo"], {})
+        self.assertEqual(self.call("ratul", "GET", "item/" + quote(problem))[0], 404)
+        self.assertNotIn(problem, edges.read_text(encoding="utf-8"))                    # and Undo rebuilds it too
+        self.assertTrue(any(p["id"] == proposal["id"] for p in self.library_needs("pratyaksh")))
+        self.ok("pratyaksh", "POST", path, {"approve": True})
+        self.ok("pratyaksh", "POST", "library/proposals/" + repeated["id"] + "/review", {"approve": True})
+        focus = self.ok("ratul", "GET", "graph?focus=" + quote(problem))
+        self.assertEqual({node["id"] for node in focus["nodes"]}, {problem, method})
+        self.assertEqual({edge["source"] for edge in focus["edges"]}, {source["id"], repeat["id"]})
+
+
+class TestLibrarianMeeting(LibrarianApp):
+    def test_gemini_transcript_and_restricted_revisions_are_withheld(self):
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True, "max_access": "leads"})
+        note = note_with("Review the tide model")
+        evidence = "The running median solved the harbour stripe."
+        before, _, _ = note.partition("## **")
+        note = before + "\n\n### **Details**\n\n**Our trial**: " + evidence
+        note += "\n\n## **Transcript**\n\nTRANSCRIPT ONLY.\n"
+        meeting = self.ok("geoff", "POST", "notes", {"title": "Synthetic library meeting", "text": note, "access": "leads"})
+        link = {"from": {"id": "problem:harbour-stripe", "title": "Harbour stripe"},
+                "to": {"id": "method:running-median", "title": "Running median"}, "kind": "solved by", "quote": evidence}
+        result = self.check_source(meeting["id"], link)
+        self.assertEqual(result["status"], "ok", result)
+        sent = FakeAI.seen[-1]["messages"][-1]["content"]
+        self.assertIn(evidence, sent)
+        self.assertNotIn("TRANSCRIPT ONLY", sent)
+        self.assertEqual(self.library_needs("ratul"), [])
+        proposal, = self.library_needs("pratyaksh")
+        self.ok("geoff", "POST", "undo/" + meeting["undo"], {})
+        self.assertEqual(self.library_needs("pratyaksh"), [])
+        self.assertEqual(self.call("pratyaksh", "POST", "library/proposals/" + proposal["id"] + "/review", {"approve": True})[0], 404)
+
+
+class TestLibrarianFeedback(LibrarianApp):
+    def test_validation_repair_and_reviewer_feedback_reach_the_next_run(self):
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True})
+
+        def card(title, evidence="A running median solved the harbour stripe."):
+            return self.ok("geoff", "POST", "cards", {"title": title, "type": "doc", "summary": evidence,
+                           "location": {"kind": "server", "path": "synthetic.txt"}})["id"]
+
+        first = card("First trial")
+        valid = {"from": {"id": "problem:harbour-stripe", "title": "Harbour stripe"},
+                 "to": {"id": "method:running-median", "title": "Running median"},
+                 "kind": "solved by", "quote": "A running median solved the harbour stripe."}
+        bad = valid | {"quote": "Fabricated sentence."}
+        wrong_scope = valid | {"from": {"id": "mtg-0001"}, "to": {"id": "person:geoff"}}
+        FakeAI.script[:] = [json.dumps({"links": [bad, wrong_scope]}), json.dumps({"links": [valid]})]
+        response = self.ok("geoff", "POST", "bots/librarian/run", {"task": first})
+        self.assertEqual(response["status"], "ok")
+        self.assertEqual(len(FakeAI.seen), 2)
+        repair = FakeAI.seen[-1]["messages"][0]["content"]
+        self.assertIn("Try once more", repair)
+        self.assertNotIn(bad["quote"], repair)
+        proposal, = self.library_needs("pratyaksh")
+        self.assertIn("wrong_relationship", {reason["id"] for reason in proposal["feedback_reasons"]})
+        reviewed = self.ok("pratyaksh", "POST", "library/proposals/" + proposal["id"] + "/review",
+                           {"approve": False, "feedback": "wrong_relationship"})
+        second = card("A different trial", "The old test mentioned a new tool.")
+        self.check_source(second)
+        prompt = FakeAI.seen[-1]["messages"][0]["content"]
+        self.assertIn("Corrections from earlier checks", prompt)
+        self.assertIn("Require the sentence to assert", prompt)
+        self.assertIn("Copy it exactly", prompt)
+        self.assertNotIn(valid["quote"], prompt)
+        self.ok("pratyaksh", "POST", "undo/" + reviewed["undo"], {})
+        self.check_source(card("Third trial"))
+        prompt = FakeAI.seen[-1]["messages"][0]["content"]
+        self.assertNotIn("Require the sentence to assert", prompt)
+        self.assertIn("Copy it exactly", prompt)
+
+
+class TestLibrary(App):
+    def test_rebuild_and_app_use_the_same_cited_relationships(self):
+        import csv
+        import shutil
+        from handoff import library
+        from handoff.store import dump_md
+
+        source = self.ok("geoff", "POST", "cards", {"title": "Harbour trial record", "type": "doc",
+                         "location": {"kind": "server", "path": "synthetic.txt"}, "date": "2026-12-08"})
+        quote_text = "A running median removed the harbour stripe."
+        problem = "problem:harbour-stripe"
+        method = "method:running-median"
+        edge = {"kind": "solved by", "to": method, "source": source["id"], "quote": quote_text, "date": "2026-12-08"}
+        dump_md(self.root / "wiki/problems/harbour-stripe.md",
+                {"id": problem, "title": "Harbour stripe", "access": "staff", "library_links": [edge, edge]}, "# Harbour stripe")
+        dump_md(self.root / "wiki/methods/running-median.md",
+                {"id": method, "title": "Running median", "access": "staff"}, "# Running median")
+
+        _, _, problems = library.rebuild()
+        self.assertEqual(problems, [])
+        folder = self.root / "wiki/graph"
+        first = {f.name: f.read_bytes() for f in folder.iterdir()}
+        shutil.rmtree(folder)
+        library.rebuild()
+        self.assertEqual(first, {f.name: f.read_bytes() for f in folder.iterdir()})
+        with (folder / "edges.csv").open(encoding="utf-8", newline="") as f:
+            expected = list(csv.DictReader(f))
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(expected[0], {"s": problem, "t": method, "kind": "solved by", "source": source["id"],
+                                       "quote": quote_text, "date": "2026-12-08", "access": "staff"})
+        focus = self.ok("ratul", "GET", "graph?focus=" + quote(problem))
+        self.assertEqual(focus["edges"], expected)
+        self.assertEqual({n["id"] for n in focus["nodes"]}, {problem, method})
+        item = self.ok("ratul", "GET", "item/" + quote(method))
+        self.assertIn(quote_text, item["facts"][0][1])
+        self.assertEqual({link["id"] for link in item["links"]}, {problem, source["id"]})
+        self.assertIn(problem, {hit["id"] for hit in self.ok("ratul", "GET", "search?q=harbour+stripe")})
+        _, reply, _ = self.say("ratul", f"What solved [{problem}]?", script=[f"Running median [{method}], per [{source['id']}]."])
+        self.assertIn(quote_text, FakeAI.seen[-1]["messages"][-1]["content"])
+        self.assertEqual({item["id"] for item in reply["sources"]}, {method, source["id"]})
+
+
+class TestLibraryLocations(App):
+    def test_link_to_a_location_uses_current_folder_access(self):
+        from handoff.store import dump_md
+
+        directory = self.ok("geoff", "POST", "sources/host",
+                            {"path": str(self.data), "name": "Synthetic library folder", "access": "staff"})
+        tool = "tool:survey-converter"
+        edge = {"kind": "kept in", "to": directory["id"], "source": directory["card"],
+                "quote": "The survey converter is in this folder."}
+        dump_md(self.root / "wiki/tools/survey-converter.md",
+                {"id": tool, "title": "Survey converter", "access": "staff", "library_links": [edge]}, "# Survey converter")
+        focused = "graph?focus=" + quote(tool)
+        self.assertEqual(self.ok("ratul", "GET", focused)["edges"][0]["t"], directory["id"])
+        self.ok("geoff", "PATCH", "sources/" + directory["id"], {"access": "leads"})
+        self.assertEqual(self.ok("ratul", "GET", focused)["edges"], [])
+        self.assertEqual(self.ok("pratyaksh", "GET", focused)["edges"][0]["access"], "leads")
+
+
+class TestLibraryVisibility(App):
+    def test_hidden_evidence_and_invalid_links_are_excluded(self):
+        from handoff import library
+        from handoff.store import dump_md
+
+        secret = self.ok("geoff", "POST", "cards", {"title": "Restricted evidence", "type": "doc",
+                         "location": {"kind": "server", "path": "synthetic.txt"}, "access": "leads"})
+        problem, method = "problem:visibility-sample", "method:visibility-sample"
+        edge = {"kind": "tried", "to": method, "source": secret["id"], "quote": "A restricted sentence."}
+        dump_md(self.root / "wiki/problems/visibility-sample.md",
+                {"id": problem, "title": "Visibility sample", "access": "staff",
+                 "library_links": [edge, edge | {"kind": "invented"}, edge | {"to": problem}, edge | {"quote": ""},
+                                   edge | {"date": "20261208"}, edge | {"to": "method:missing"}]}, "# Visibility sample")
+        dump_md(self.root / "wiki/methods/visibility-sample.md",
+                {"id": method, "title": "Visibility method", "access": "staff"}, "# Visibility method")
+        dump_md(self.root / "wiki/tools/restricted-tool.md",
+                {"id": "tool:restricted-tool", "title": "Restricted tool", "access": "leads"}, "# Restricted tool")
+
+        _, _, problems = library.rebuild()
+        self.assertEqual(len(problems), 5)
+        folder = self.root / "wiki/graph"
+        for f in folder.iterdir():
+            content = f.read_text(encoding="utf-8")
+            for restricted in (secret["id"], secret["title"], edge["quote"], "Restricted tool"):
+                self.assertNotIn(restricted, content)
+        member = self.ok("ratul", "GET", "item/" + quote(problem))
+        self.assertEqual(member["facts"], [])
+        self.assertEqual(member["links"], [])
+        self.assertEqual(self.call("ratul", "GET", "item/tool%3Arestricted-tool")[0], 404)
+        self.assertEqual(self.call("lab", "GET", "item/" + quote(problem))[0], 404)
+        lead = self.ok("pratyaksh", "GET", "item/" + quote(problem))
+        self.assertEqual(len(lead["facts"]), 1)
+        self.assertIn(edge["quote"], lead["facts"][0][1])
+        self.say("ratul", f"What did we try for [{problem}]?", script=["I could not find that."])
+        self.assertNotIn(edge["quote"], FakeAI.seen[-1]["messages"][-1]["content"])
+
+
+class TestWiki(App):
+    def test_wiki_projects_show_action_items_before_any_page_is_published(self):
+        index = self.ok("ratul", "GET", "wiki")
+        self.assertIn("project:bedrock", {page["id"] for page in index["pages"]})
+        task = self.ok("geoff", "POST", "tasks",
+                       {"title": "Confirm the survey reference", "owner": "ratul", "project": "bedrock"})
+        project = self.ok("ratul", "GET", "wiki/project%3Abedrock")
+        self.assertEqual(project["body"], "")
+        self.assertIn(task["id"], {t["id"] for t in project["project_records"]["Action items"]})
+        self.assertIn(task["id"], {t["id"] for t in self.ok("ratul", "GET", "tasks")})
+        self.assertEqual(self.call("lab", "GET", "wiki")[0], 404)
+        self.assertEqual(self.call("lab", "GET", "wiki/project%3Abedrock")[0], 404)
+
+    def test_pages_backlinks_search_and_directory_follow_source_access(self):
+        from handoff.store import dump_md
+
+        source = self.ok("geoff", "POST", "cards", {"title": "Calibration trial", "type": "doc",
+                         "location": {"kind": "server", "path": "synthetic.txt"}, "date": "2026-12-08"})
+        first, second = "problem:calibration-drift", "method:stable-baseline"
+        evidence = "A stable baseline reduced calibration drift."
+        link = {"kind": "solved by", "to": second, "source": source["id"], "quote": evidence}
+        dump_md(self.root / "wiki/problems/calibration-drift.md",
+                {"id": first, "title": "Calibration drift", "access": "staff", "library_links": [link]}, "# Calibration drift")
+        dump_md(self.root / "wiki/methods/stable-baseline.md",
+                {"id": second, "title": "Stable baseline", "access": "staff"}, "# Stable baseline\n\nTrack the harbour baseline.")
+        method = self.ok("ratul", "GET", "wiki/" + quote(second))
+        backlink, = method["backlinks"]
+        self.assertEqual(backlink["page"]["id"], first)
+        self.assertEqual(backlink["source"]["id"], source["id"])
+        self.assertEqual(backlink["quote"], evidence)
+        self.assertEqual(backlink["date"], "2026-12-08")
+        self.assertIn(second, {p["id"] for p in self.ok("ratul", "GET", "wiki?q=harbour+baseline")["results"]})
+        self.ok("geoff", "PATCH", "cards/" + source["id"], {"access": "leads"})
+        self.assertEqual(self.ok("ratul", "GET", "wiki/" + quote(second))["backlinks"], [])
+        self.assertEqual(len(self.ok("pratyaksh", "GET", "wiki/" + quote(second))["backlinks"]), 1)
+
+        folder = self.ok("geoff", "POST", "sources/host",
+                         {"path": str(self.data), "name": "Harbour archive", "access": "staff"})
+        self.assertEqual(self.ok("ratul", "GET", "wiki/" + folder["id"])["location"]["files"], 2)
+        self.ok("geoff", "PATCH", "sources/" + folder["id"], {"access": "leads"})
+        self.assertEqual(self.call("ratul", "GET", "wiki/" + folder["id"])[0], 404)
+        self.assertNotIn(folder["id"], {p["id"] for p in self.ok("ratul", "GET", "wiki")["pages"]})
+
+
+class TestHandEditsSurvive(App):
+    """People edit these files by hand. Saving through the app keeps what they typed."""
+    ai_on = False
+
+    def test_frontmatter_written_by_hand_is_kept(self):
+        from handoff.store import dump_md, load_md
+        f = self.root / "knowledge" / "cards" / "doc-9001.md"
+        f.write_text('﻿---\nid: "doc-9001"\ntitle: Hand written\naliases:\n  - one\n  - two\nkinds: [sss, noise]\n# a comment someone left\naccess: "staff"\n---\n\nBody text.\n', encoding="utf-8")
+        fm, body = load_md(f)
+        self.assertEqual((fm["id"], fm["title"], fm["aliases"], fm["kinds"]), ("doc-9001", "Hand written", ["one", "two"], ["sss", "noise"]))   # a BOM no longer hides it
+        dump_md(f, fm | {"summary": "Added by the app"}, body)
+        text = f.read_text(encoding="utf-8")
+        for line in ("title: Hand written", "aliases:\n  - one\n  - two", "kinds: [sss, noise]", "# a comment someone left", 'summary: "Added by the app"'):
+            self.assertIn(line, text)
+        before = f.stat().st_mtime_ns
+        dump_md(f, load_md(f)[0], body)
+        self.assertEqual(f.stat().st_mtime_ns, before)                                       # nothing changed, nothing written
+
+    def test_bot_md_keeps_hand_sections_and_keys(self):
+        f = self.core.vault() / "bots" / "meeting-notes" / "BOT.md"
+        text = f.read_text(encoding="utf-8").replace("---\n", "---\nowner_note: \"ask Geoff first\"\n", 1)
+        f.write_text(text.rstrip() + "\n\n## Notes from Geoff\nKeep the summaries short.\n", encoding="utf-8")
+        self.ok("geoff", "PATCH", "bots/meeting-notes", {"job": "Reads meeting notes."})
+        from handoff import bots, scheduler
+        b = bots.get("meeting-notes")
+        scheduler._finish(b["id"], b["schedules"][0]["id"], {"status": "ok"})                # the scheduler's own save, every run
+        text = f.read_text(encoding="utf-8")
+        self.assertIn("## Notes from Geoff\nKeep the summaries short.", text)
+        self.assertIn('owner_note: "ask Geoff first"', text)
+        self.assertIn("Reads meeting notes.", text)
+
+
+class TestReadOnly(App):
+    """The agent writes only inside its own folder and data folder. Connected folders, servers and Drive are read."""
+    ai_on = False
+
+    def test_writes_outside_the_agent_are_refused(self):
+        from handoff import store
+        outside = self.tmp / "survey" / "reports" / "harbour plan.md"
+        before = outside.read_text(encoding="utf-8")
+        for write in (lambda: store.write_atomic(outside, "changed"), lambda: store.dump_md(outside, {"id": "x"}, "changed"),
+                      lambda: store.append_line(outside, "changed"), lambda: store.save_json(self.tmp / "elsewhere.json", {})):
+            self.assertRaises(PermissionError, write)
+        self.assertEqual(outside.read_text(encoding="utf-8"), before)
+        self.assertFalse((self.tmp / "elsewhere.json").exists())
+        store.write_atomic(self.root / "inbox" / "fine.txt", "inside")                       # its own folder is fine
+        (self.root / "inbox" / "fine.txt").unlink()
+
+    def test_a_folder_overlapping_the_agent_cannot_be_connected(self):
+        for p in (self.core.data_dir(), self.core.data_dir().parent):
+            code, out = self.call("geoff", "POST", "sources/host", {"path": str(p), "access": "exec-only"})
+            self.assertEqual(code, 400, out)
+
+
+class TestNotesWaitWhileTheBotIsOff(App):
+    ai_on = False
+
+    def test_folder_notes_wait_then_are_filed_at_their_level(self):
+        self.ok("geoff", "PATCH", "bots/meeting-notes", {"enabled": False})
+        d = self.tmp / "held"; d.mkdir()
+        s = self.ok("geoff", "POST", "sources/host", {"path": str(d), "access": "exec-only", "notes_access": "leads"})
+        (d / "Pier sync.txt").write_text("Title: Pier sync\nDate: 2026-12-10\nAttendees: Geoff\n\nNext steps\n- [Ratul] Survey the pier pilings\n", encoding="utf-8")
+        self.ok("geoff", "POST", f"sources/{s['id']}/refresh", {})
+        tasks = lambda: [t for t in self.ok("geoff", "GET", "tasks") if "pier pilings" in t["title"].lower()]
+        self.assertFalse(tasks())                                                            # the bot is off: nothing filed
+        up = self.call("geoff", "POST", "upload?name=" + quote("Quay sync.txt") + "&access=staff",
+                       raw=b"Title: Quay sync\nDate: 2026-12-10\nAttendees: Geoff\n\nNext steps\n- [Ratul] Measure the quay wall\n")
+        self.assertEqual(up[0], 200, up)
+        self.assertTrue([t for t in self.ok("geoff", "GET", "tasks") if "quay wall" in t["title"].lower()])   # a person's upload is read at once
+        self.assertFalse(tasks())                                                            # and does not take the held note with it
+        self.ok("geoff", "PATCH", "bots/meeting-notes", {"enabled": True})
+        for _ in range(100):
+            if tasks():
+                break
+            time.sleep(0.1)
+        self.assertEqual(tasks()[0]["access"], "leads")                                      # switched on: filed, at the folder's notes level
+
+
+class TestActionItems(App):
+    def test_add_to_action_items_works_with_and_without_the_ai(self):
+        asked = len(FakeAI.seen)
+        _, m, _ = self.say("ratul", "add to action items: rerun the LAS ground classification on bedrock by Friday", ["the AI must not be asked"])
+        t = next(t for t in self.ok("ratul", "GET", "tasks") if t["title"].startswith("Rerun the LAS ground classification"))
+        self.assertEqual((t["owner"], t["project"], t["review"]), ("ratul", "bedrock", "reviewed"))
+        self.assertIn("las-files", t["topics"]); self.assertTrue(t["due"])
+        self.assertIn(f"[{t['id']}]", m["text"]); self.assertEqual(len(FakeAI.seen), asked)  # no AI call for this phrase
+        self.assertTrue(any(s["undo"] for s in m["steps"]))
+        log = (self.root / "log.md").read_text(encoding="utf-8")
+        self.assertRegex(log, rf"## \[\d{{4}}-\d\d-\d\d\] task \| task\.add {t['id']} \(from chat\) \| ratul")
+        self.assertNotIn("Rerun the LAS", log)                                               # ids only, never titles
+
+        cid, _, _ = self.say("ratul", "We still need to book the crane barge", ["Noted."])
+        _, m, _ = self.say("ratul", "add this to action items", chat=cid)
+        t = next(t for t in self.ok("ratul", "GET", "tasks") if t["title"] == "We still need to book the crane barge")
+        self.assertEqual((t["review"], t["project"], t["topics"]), ("needs-review", "", []))  # nothing matched: it waits to be sorted
+        self.assertIn(t["id"], [n["id"] for n in self.ok("ratul", "GET", "needs")])
+
+        _, m, _ = self.say("geoff", "Add for Ratul: check the GPU quota on ninja to my action items")
+        self.assertTrue([t for t in self.ok("ratul", "GET", "tasks") if t["title"].lower().startswith("check the gpu quota") and t["owner"] == "ratul" and "infrastructure" in t["topics"]])
+        _, m, _ = self.say("ratul", "action item: for Geoff: sign the budget")
+        self.assertIn("could not", m["text"].lower())                                       # a member cannot give tasks upwards
+
+
+class TestMapAndLog(App):
+    ai_on = False
+
+    def test_map_shows_decisions_projects_and_folders(self):
+        s = self.ok("geoff", "POST", "sources/host", {"path": str(self.data), "access": "staff", "project": "bedrock"})
+        d = self.ok("geoff", "POST", "decisions", {"title": "Use the small boat", "decision": "Small boat for the harbour", "project": "bedrock", "tags": ["las-files"], "decided_by": "geoff"})
+        self.ok("geoff", "POST", f"decisions/{d['id']}/confirm", {})
+        g = self.ok("geoff", "GET", "graph")
+        kinds = {n["id"]: n["type"] for n in g["nodes"]}
+        dec = next(n["id"] for n in g["nodes"] if n["type"] == "decision" and n["label"] == "Use the small boat")
+        card = s.get("card")
+        self.assertEqual(kinds.get("project:bedrock"), "project")
+        self.assertTrue(any(v == "folder" for v in kinds.values()))
+        pairs = {(e["s"], e["t"]) for e in g["edges"]}
+        self.assertIn((dec, "project:bedrock"), pairs); self.assertIn((dec, "topic:las-files"), pairs); self.assertIn((dec, "person:geoff"), pairs)
+        if card:
+            self.assertIn((card, "project:bedrock"), pairs)
+        log = (self.root / "log.md").read_text(encoding="utf-8")
+        self.assertIn(f"] setup | source.add {s['id']} | geoff", log)
+        self.assertRegex(log, r"\] decision \| decision\.confirm dr-\d+ D-\d+ \| geoff")
+        self.assertNotIn("graphify", (APP / "ui" / "knowledge.js").read_text(encoding="utf-8").lower())
 
 
 if __name__ == "__main__":

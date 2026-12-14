@@ -14,7 +14,9 @@ TIER_LABEL = {"c-suite": "C-suite", "lead": "Project lead", "member": "Team memb
 
 
 def config():
-    return load_json(APP / "config.json", {})
+    """config.json, with config.local.json on top. WHY: the local file holds what belongs to one machine (the model server's
+    address on the private network) and is never committed, so the shared code carries no private addresses."""
+    return load_json(APP / "config.json", {}) | load_json(APP / "config.local.json", {})
 
 
 def data_dir() -> Path:
@@ -121,3 +123,28 @@ def audit(who: str, action: str, detail: str = "") -> None:
     detail = re.sub(r"[\x00-\x1f]", " ", str(detail))                        # one event, one line
     with LOCK, open(data_dir() / "audit.log", "a", encoding="utf-8") as f:
         f.write(f"{now_iso()}\t{who}\t{action}\t{detail}\n")
+    if action in LOGGED:
+        log(LOGGED[action], " ".join([action] + ID.findall(detail)), who)
+
+
+# ---- log.md: what happened, in the folder, in the same form people write by hand ----
+LOGGED = {"decision.confirm": "decision", "decision.replace": "decision", "library.review": "library", "undo": "undo", "tag.approve": "setup",
+          "source.add": "setup", "source.remove": "setup", "source.paired": "setup", "drive.connect": "setup", "drive.disconnect": "setup",
+          "engine.connect": "setup", "engine.disconnect": "setup", "agent.connect": "setup", "agent.disconnect": "setup",
+          "channel.connect": "setup", "channel.disconnect": "setup"}
+ID = re.compile(r"\b(?:task-\d+|mtg-\d+|dr-\d+|D-\d+|src-\d+|lib-[0-9a-f]{6})")
+LOG_HEAD = "# Log\n<!-- ## [YYYY-MM-DD] <type> | <description> | <author> -->\n"
+
+
+def log(kind: str, text: str, who: str = "agent") -> None:
+    """One line in log.md: ## [YYYY-MM-DD] type | what | who. WHY: ids only, never titles, because anyone who can open the
+    folder can read log.md and a title can itself be restricted. Never fails the action that caused it."""
+    from .store import append_line
+    clean = re.sub(r"[\x00-\x1f|]", " ", str(text)).strip()[:200]
+    f = root() / "log.md"
+    try:
+        with LOCK:
+            lead = "\n" if f.exists() and f.stat().st_size and not f.read_bytes().endswith(b"\n") else ""
+            append_line(f, f"{lead}## [{now_iso()[:10]}] {kind} | {clean} | {who}\n", LOG_HEAD)
+    except OSError as e:
+        print("log.md not written:", repr(e), flush=True)

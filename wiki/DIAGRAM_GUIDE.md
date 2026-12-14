@@ -1,2 +1,3 @@
 # Diagram Guide
-TODO
+
+Moved to `skills/draw/SKILL.md`.

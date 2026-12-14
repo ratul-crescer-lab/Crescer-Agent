@@ -3,6 +3,7 @@
   host      a folder on the machine the app runs on. Read in place, never changed. Checked again every half hour.
   browser   a folder on someone's own computer, chosen in the browser. Documents are read; large data is only listed (name, size, date).
   computer  a folder on another server, listed by a small read-only helper (helper/connect.py).
+  ssh       a folder on a named server (Wall-e), reached over SSH with a key that can only list and read (remote.py, helper/readonly_ssh.py).
   drive     Google Drive folders shared with the agent's Google address (drive.py).
 Every folder gets one card in knowledge/cards/, so any agent opening this folder knows it exists and where it is.
 The full file list is app data (it can always be rebuilt), and file names in it are searchable."""
@@ -11,11 +12,11 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from . import catalog, core, files, indexes, ingest, people as pp, tags
+from . import catalog, core, directory, files, indexes, ingest, people as pp, remote, tags
 from .extract import is_note
 from .store import adopt_file, dump_md, file_hash, load_json, load_md, next_id, save_json, write_atomic
 
-KINDS = {"host": "Folder on this server", "browser": "Folder from a person's computer", "computer": "Folder on another server", "drive": "Google Drive"}
+KINDS = {"host": "Folder on this server", "browser": "Folder from a person's computer", "computer": "Folder on another server", "ssh": "Folder on another server", "drive": "Google Drive"}
 MAX_FILES, MAX_DOCS, REFRESH = 200_000, 400, 1800
 DENY_POSIX = ("/etc", "/proc", "/sys", "/dev", "/run", "/boot", "/root", "/var", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/snap", "/opt", "/tmp", "/lost+found")
 DENY_WIN = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "recovery", "perflogs"}
@@ -58,7 +59,7 @@ def visible(p, s) -> bool:
 
 
 def public(s) -> dict:
-    keys = ("id", "name", "kind", "host", "path", "access", "notes_access", "project", "topics", "files", "bytes", "types", "latest", "checked", "problem", "added_by", "added", "card", "readable", "notes")
+    keys = ("id", "name", "kind", "server", "host", "path", "access", "notes_access", "project", "topics", "files", "bytes", "types", "latest", "checked", "problem", "added_by", "added", "card", "readable", "notes")
     return {k: s.get(k) for k in keys} | {"kind_label": KINDS.get(s["kind"], s["kind"]), "size": files.size(s.get("bytes") or 0)}
 
 
@@ -125,7 +126,7 @@ def add_file(by, name, tmp: Path, access="staff", project="") -> dict:
     adopt_file(tmp, dst)
     text, problem = files.read_text(dst)
     if files.ext(name) in ("md", "txt") and is_note(text, name):
-        r = ingest.run_once(floors={dst.name: access})
+        r = ingest.run_once(floors={dst.name: access}, only={dst.name})          # a person uploaded it: read it now, bot on or off
         m = next((x for x in r["meetings"] if _links(x["meeting"], dst.name)), None)
         if m:
             _remember(digest, m["meeting"])
@@ -228,9 +229,11 @@ def _dirs(p: Path) -> list:
     return sorted((d for d in ds if not _denied(d)), key=lambda d: d.name.lower())[:500]
 
 
-def browse(by, path="") -> dict:
-    """Folders inside a folder, for the click-through picker. Names only."""
+def browse(by, path="", server="") -> dict:
+    """Folders inside a folder, for the click-through picker. Names only. server: a name from config.json to look on that server instead of here."""
     _need_exec(by)
+    if server and server != "here":
+        return remote.browse(server, path)
     roots = _roots()
     if not path:
         home = Path.home()
@@ -282,7 +285,7 @@ def check_host_path(by, path) -> Path:
         raise ValueError("there is no folder at that path on " + this_host())
     if len(p.parts) <= 1:
         raise ValueError("choose a folder inside it, not the whole machine")
-    if _inside(p, core.root()) or _inside(core.root(), p):
+    if any(_inside(p, mine) or _inside(mine, p) for mine in (core.root(), core.data_dir())):   # GUARD: a connected folder never overlaps where the agent writes
         raise ValueError("that is the agent's own folder")
     if any(s["kind"] == "host" and Path(s["path"]) == p for s in load().values()):
         raise ValueError("that folder is already connected")
@@ -301,12 +304,61 @@ def add_host(by, path, name="", access="exec-only", notes_access="staff", projec
     return public(refresh(sid))
 
 
+def places(by) -> list:
+    """Where a folder can be mounted from, for the pickers: this machine, each server set up for SSH, and Google Drive (shown by the page, which knows its state)."""
+    return [{"id": "here", "label": this_host(), "ready": True}] + remote.status()
+
+
+def add_ssh(by, server, path, name="", access="exec-only", notes_access="staff", project="", notes=True) -> dict:
+    """Connect a folder on a named server. Nothing is copied there or changed; the server's own helper decides what may be looked at."""
+    _need_exec(by)
+    c = remote.get(server)
+    check_level(by, access); check_level(by, notes_access); tags.check_project(project)
+    path = "/" + "/".join(x for x in str(path).strip().split("/") if x)
+    if path == "/" or ".." in path.split("/"):
+        raise ValueError("choose a folder inside it, not the whole machine")
+    remote.call(server, "dirs", path)                                   # the far side confirms it exists and may be shared
+    if any(s["kind"] == "ssh" and s.get("server") == server and s["path"] == path for s in load().values()):
+        raise ValueError("that folder is already connected")
+    label = c.get("label") or server
+    with core.LOCK:
+        sid = new_id()
+        _save(sid, id=sid, kind="ssh", server=server, name=(name or f"{path.rstrip('/').split('/')[-1]} on {label}").strip()[:80], host=label, path=path, access=access,
+              notes_access=notes_access, project=project or "", notes=bool(notes), added_by=by["id"], added=core.now_iso())
+    core.audit(by["id"], "source.add", f"{sid} ssh {server}:{path}")
+    return public(refresh(sid))
+
+
+def refresh_ssh(sid) -> dict:
+    s = load()[sid]
+    try:
+        rows = remote.files(s["server"], s["path"])
+        old, new = texts(sid), {}
+        plain = sorted((r for r in rows if files.ext(r[0]) in ("txt", "md", "csv", "json") and r[1] <= 25_000_000), key=lambda r: -r[2])[:MAX_DOCS]
+        need = [r[0] for r in plain if not (r[0] in old and old[r[0]]["m"] == r[2])]
+        got = remote.texts(s["server"], s["path"], need) if need else {}
+        for rel, size, mt, _ in plain:
+            if rel in got and got[rel].strip():
+                new[rel] = {"m": mt, "t": got[rel]}
+            elif rel in old and old[rel]["m"] == mt:
+                new[rel] = old[rel]
+    except ValueError as e:
+        return _save(sid, problem=str(e)[:200], checked=core.now_iso())
+    fresh = [r for r, v in new.items() if r not in old or old[r]["m"] != v["m"]]
+    store(sid, rows, new)
+    if s.get("notes"):
+        collect_notes(sid, {r: new[r]["t"] for r in fresh if files.ext(r) in ("md", "txt")})
+    return load()[sid]
+
+
 def refresh(sid) -> dict:
     """Look at a folder again: file list, readable documents, new meeting notes, and its card."""
     s = load()[sid]
     if s["kind"] == "drive":
         from . import drive
         return drive.refresh(sid)
+    if s["kind"] == "ssh":
+        return refresh_ssh(sid)
     if s["kind"] != "host":
         return s
     root = Path(s["path"])
@@ -346,7 +398,15 @@ def collect_notes(sid, found: dict):
         write_atomic(box / nm, text)
         floors[nm] = s.get("notes_access", "staff")
     _save(sid, note_files=seen)
-    return ingest.run_once(floors=floors) if floors else None
+    if not floors:
+        return None
+    from . import bots
+    if not bots.ingest_on():                                        # GUARD: meeting-notes bot is off, so the notes wait in inbox/ until it is on
+        ingest.hold(floors)
+        return None
+    r = ingest.run_once(floors=floors)
+    bots.notes_found(r, s.get("name") or s.get("host") or "a connected folder")
+    return r
 
 
 def store(sid, rows, text=None, problem="") -> dict:
@@ -375,7 +435,8 @@ def store(sid, rows, text=None, problem="") -> dict:
         fm.update(title=s["name"], location={"kind": {"drive": "gdrive", "browser": "computer"}.get(s["kind"], "server"), "host": s.get("host"), "path": s["path"]},
                   project=s.get("project", ""), access=s["access"], last_verified=core.now_iso()[:10],
                   summary=f"{len(rows):,} files, {files.size(s['bytes'])} ({', '.join(f'.{k} x{v:,}' for k, v in types.most_common(4))})" + (f"; newest {s['latest']}" if newest else ""))
-        dump_md(f, fm, "## What is inside\n\n" + "\n".join(lines))
+        dump_md(f, fm, "## What is inside\n\n" + "\n".join(lines) + f"\n\nEvery sub-folder and the kinds of file in it: wiki/locations/{sid}.md")
+    directory.rebuild(s, rows)
     indexes.rebuild("cards"); indexes.rebuild("topics")
     return s
 
@@ -414,6 +475,7 @@ def remove(by, sid) -> None:
         for what in ("files", "text"):
             _listing_file(sid, what).unlink(missing_ok=True)
         (core.vault() / "knowledge" / "cards" / f"{s.get('card')}.md").unlink(missing_ok=True)
+    directory.forget(sid)
     indexes.rebuild("cards"); indexes.rebuild("topics")
     core.audit(by["id"], "source.remove", sid)
 
@@ -435,6 +497,9 @@ def read_file(p, sid, rel, limit=12_000) -> dict:
     elif s["kind"] == "drive":
         from . import drive
         text, why = drive.read(sid, rel, limit)
+    elif s["kind"] == "ssh":
+        text = texts(sid).get(rel, {}).get("t", "")[:limit]
+        why = "" if text else f"only its name, size and date are known here. The file itself is on {s.get('host')}"
     else:
         text = texts(sid).get(rel, {}).get("t", "")[:limit]
         why = "" if text else f"only its name, size and date are known here. The file itself is on {s.get('host') or 'that computer'}"
@@ -470,7 +535,7 @@ def refresh_due() -> list:
     """Called by the scheduler: look again at folders on this machine and at Drive, every half hour."""
     done, now = [], datetime.now()
     for sid, s in load().items():
-        if s["kind"] in ("host", "drive") and s.get("checked") and (now - datetime.fromisoformat(s["checked"])).total_seconds() >= REFRESH:
+        if s["kind"] in ("host", "drive", "ssh") and s.get("checked") and (now - datetime.fromisoformat(s["checked"])).total_seconds() >= REFRESH:
             try:
                 refresh(sid)
                 done.append(sid)

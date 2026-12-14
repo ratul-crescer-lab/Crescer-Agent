@@ -2,12 +2,12 @@
 No AI and no index to maintain: it reads the files. Every result is checked against what the person may see before it is scored."""
 import math, re
 
-from . import catalog, core, decisions, people as pp, sources, tasks as tk
+from . import catalog, core, decisions, library, people as pp, sources, tasks as tk
 
 WORD = re.compile(r"[a-z0-9]+")
 STOP = set("a an the to of for and or in on at by with from is are was were be been it its this that these those we i you me my our your us what which who whom where when how why do does did can could should "
            "would will have has had about any all there here please show tell give find get list know need want file files folder data".split())
-ID = re.compile(r"\[(src-\d+:[^\]\n]{1,400})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{4}|D-\d{3,}|src-\d+)\b")
+ID = re.compile(rf"\[(src-\d+:[^\]\n]{{1,400}}|{library.PAGE_ID.pattern})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{{4}}|D-\d{{3,}}|src-\d+)\b")
 
 
 def ids(text) -> list:
@@ -42,6 +42,8 @@ def _docs(p):
         yield d["id"], "decision", d["title"], f"{' '.join(d['tags'])} {d['project']} {d['decided_by']} decision decided", f"{d['decision']} {d['reasons']} {d['context']}", d["date"], "", f"{d['status']}. {d['decision']}"
     for d in decisions.drafts_for(p):
         yield d["id"], "draft decision", d["title"], f"{' '.join(d.get('tags', []))} {d.get('project', '')} decision draft", d["body"], d["date"], "", "not confirmed yet"
+    for node, body in library.documents(p):
+        yield node["id"], node["type"], node["label"], node["type"], body, "", "", ""
 
 
 def _excerpt(text, want, width=180) -> str:
@@ -97,6 +99,8 @@ def _file_names(p, q, have) -> list:
 def item(p, iid):
     """One item in full, or None if it does not exist or this person may not see it. Both look the same on purpose."""
     iid = str(iid).strip().strip("[]`.,")
+    if library.PAGE_ID.fullmatch(iid):
+        return library.item(p, iid)
     names = {x["id"]: x["name"] for x in pp.load()}
     try:
         if iid.startswith("src-") and ":" in iid:

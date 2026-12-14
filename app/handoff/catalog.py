@@ -1,4 +1,6 @@
 """The vault of knowledge: catalog records (where things live), meetings, tasks, people, and the graph, topic hubs and search built over them."""
+import re
+
 from . import core, people as pp, tags, tasks as tk
 from .store import dump_md, load_md, next_id
 
@@ -102,19 +104,38 @@ def graph(p, focus=None):
     def edge(a, b, kind):
         if a in nodes and b in nodes and (a, b, kind) not in seen:
             seen.add((a, b, kind)); edges.append({"s": a, "t": b, "kind": kind})
-    for r in recs:
-        node(r["id"], "record", r["title"], sub=r["type"], access=r.get("access"))
+    from . import decisions
+    decs = [d for d in decisions.list_for(p) if not str(d.get("status", "")).startswith("superseded")]
+    for r in recs:                                            # a connected folder's card is drawn as a folder: where data lives
+        node(r["id"], "folder" if r.get("source_id") else "record", r["title"], sub=r.get("summary", "")[:80] if r.get("source_id") else r["type"], access=r.get("access"))
     for m in mts:
         node(m["id"], "meeting", m["title"], sub=m.get("date"))
     for t in tks:
         node(t["id"], "task", t["title"], sub=t["status"])
-    topics = set()
+    for d in decs:
+        node(d["id"], "decision", d["title"], sub=d.get("date"))
+    topics, projects = set(), set()
     for it in recs + mts + tks:
         topics.update(it.get("topics", []))
+        projects.add(it.get("project") or "")
+    for d in decs:
+        topics.update(d.get("tags", []))
+        projects.add(d.get("project") or "")
     for tp in sorted(topics):
         node("topic:" + tp, "topic", tp)
+    for pj in sorted(filter(None, projects)):
+        node("project:" + pj, "project", pj)
     for pid, x in ppl.items():
         node("person:" + pid, "person", x["name"], sub=x["tier"])
+    names = {x["name"].lower(): pid for pid, x in ppl.items()}
+    for d in decs:
+        for tp in d.get("tags", []): edge(d["id"], "topic:" + tp, "topic")
+        if d.get("project"): edge(d["id"], "project:" + d["project"], "project")
+        who = str(d.get("decided_by") or "")
+        edge(d["id"], "person:" + (who if who in ppl else names.get(who.lower(), "")), "decided")
+        for mid in re.findall(r"\bmtg-\d+", str(d.get("source") or "")): edge(mid, d["id"], "decided in")
+    for it in recs + mts + tks:
+        if it.get("project"): edge(it["id"], "project:" + it["project"], "project")
     for r in recs:
         for tp in r.get("topics", []): edge(r["id"], "topic:" + tp, "topic")
         edge(r["id"], "person:" + str(r.get("owner")), "owner")
@@ -129,9 +150,17 @@ def graph(p, focus=None):
     # drop people with no connection so the picture stays readable
     linked = {e["s"] for e in edges} | {e["t"] for e in edges}
     nodes = {k: v for k, v in nodes.items() if k in linked or v["type"] != "person"}
+    from . import library
+    published = library.graph(p)
+    endpoints = {edge[key] for edge in published["edges"] for key in ("s", "t")}
+    for item in published["nodes"]:
+        if item["type"] in library.SHELVES or item["id"] in endpoints:
+            nodes[item["id"]] = {**nodes.get(item["id"], {}), **item}     # a project with a wiki page opens that page
+    edges.extend(published["edges"])
     if focus and focus in nodes:
         keep = {focus} | {e["t"] for e in edges if e["s"] == focus} | {e["s"] for e in edges if e["t"] == focus}
-        keep |= {e["t"] for e in edges if e["s"] in keep and nodes[e["s"]]["type"] == "topic"} | {e["s"] for e in edges if e["t"] in keep and nodes[e["t"]]["type"] == "topic"}
+        hub = ("topic", "project")
+        keep |= {e["t"] for e in edges if e["s"] in keep and nodes.get(e["s"], {}).get("type") in hub} | {e["s"] for e in edges if e["t"] in keep and nodes.get(e["t"], {}).get("type") in hub}
         nodes = {k: v for k, v in nodes.items() if k in keep}
     edges = [e for e in edges if e["s"] in nodes and e["t"] in nodes]
     return {"nodes": list(nodes.values()), "edges": edges}

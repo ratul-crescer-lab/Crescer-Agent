@@ -142,7 +142,7 @@ def connect(by, engine, d) -> dict:
         url = (d.get("url") or "").strip().rstrip("/")
         url = re.sub(r"/v1(/.*)?$", "", url if "://" in url else "http://" + url)
         if not net.is_private(url):
-            raise ValueError("use the address of a model server on our own network, for example http://10.0.0.5:11434")
+            raise ValueError("use the address of a model server on our own network, for example http://<tailscale-ip>:11434")
         _try(lambda: net.request(url + "/v1/models", timeout=6), "")
         core.update_settings(lambda s: s.setdefault("engines", {}).setdefault("local", {}).update(url=url))
     with _guard:

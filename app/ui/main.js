@@ -4,11 +4,13 @@ import {homeView, chatView} from "./chat.js";
 import {dataView, dropped} from "./data.js";
 import {boardView, meetingsView, decisionsView} from "./work.js";
 import {knowledgeView, openItem} from "./knowledge.js";
+import {wikiView} from "./wiki.js";
 import {connectView} from "./connect.js";
 import {botsView} from "./bots.js";
+import {needsView} from "./needs.js";
 import {teamView} from "./team.js";
 
-const VIEWS = {home: homeView, chat: chatView, board: boardView, meetings: meetingsView, decisions: decisionsView, knowledge: knowledgeView, bots: botsView, data: dataView, connect: connectView, team: teamView};
+const VIEWS = {home: homeView, needs: needsView, chat: chatView, board: boardView, meetings: meetingsView, decisions: decisionsView, wiki: wikiView, knowledge: knowledgeView, bots: botsView, data: dataView, connect: connectView, team: teamView};
 const app = document.getElementById("app"), store = {get: k => { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v, keep) => { try { (keep ? localStorage : sessionStorage).setItem(k, v); } catch {} }, drop: k => { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch {} }};
 let side, main, turn = 0, here = ["home", ""];
 
@@ -29,7 +31,7 @@ function login(problem) {
   app.replaceChildren(h(".login", {}, sea(), h("form", {onsubmit: async e => {
     e.preventDefault(); const b = e.currentTarget.querySelector("button"); b.disabled = true; said.textContent = "";
     try { await enter(key.value.trim(), keep.checked); } catch (err) { said.textContent = err.message; b.disabled = false; key.select(); }
-  }}, h("h1", {}, "Crescer"), h("p.mute", {}, "Sign in with your personal key, or open the sign-in link you were given."), field("Key", key), h("label.c", {}, keep, "Keep me signed in on this computer"), said, h("button.btn.go", {type: "submit", style: "justify-content:center"}, "Sign in"))));
+  }}, h("img.logo", {src: "/ui/logo.svg", alt: "Crescer ai"}), h("p.mute", {}, "Sign in with your personal key, or open the sign-in link you were given."), field("Key", key), h("label.c", {}, keep, "Keep me signed in on this computer"), said, h("button.btn.go", {type: "submit", style: "justify-content:center"}, "Sign in"))));
   key.focus();
 }
 S.signOut = () => { closeAll(); store.drop("crescer-key"); S.key = ""; S.me = null; turn++; login(); };
@@ -44,15 +46,15 @@ function frame() {
 
 S.drawSide = async () => {
   if (!S.me) return;
-  const me = S.me, worker = me.person.tier === "labeller", chats = await api("GET", "chats").catch(() => []), now = here[0];
+  const me = S.me, worker = me.person.tier === "labeller", [chats, waiting] = await Promise.all([api("GET", "chats").catch(() => []), worker ? [] : api("GET", "needs").catch(() => [])]), now = here[0] === "knowledge" ? "wiki" : here[0];
   if (!S.me) return;
-  const item = (view, text, pic) => h("button" + (now === view ? ".on" : ""), {"aria-current": now === view ? "page" : null, onclick: () => S.go(view)}, icon(pic || view), text);
+  const item = (view, text, pic, n) => h("button" + (now === view ? ".on" : ""), {"aria-current": now === view ? "page" : null, onclick: () => S.go(view)}, icon(pic || view), text, n > 0 && h("span.count", {"aria-label": n + " waiting"}, String(n)));
   const row = c => h(".chatrow" + (now === "chat" && here[1] === c.id ? ".on" : ""), {}, h("button", {onclick: () => S.go("chat", c.id), title: c.title}, h("span", {}, c.title), c.waiting > 0 && h("span.dot.warn", {title: "Waiting for you"})),
     h("button.x", {"aria-label": "Delete chat " + c.title, onclick: () => sure("Delete this chat?", `“${c.title}” is removed. Tasks, files and decisions made in it stay.`, "Delete", async () => { await api("DELETE", "chats/" + c.id); if (here[1] === c.id) await S.go("home"); else S.drawSide(); })}, "✕"));
   const scroll = side.querySelector(".past")?.scrollTop || 0;
-  side.replaceChildren(h(".brand", {}, h("img", {src: "/ui/mark.svg", alt: ""}), "Crescer"),
+  side.replaceChildren(h(".brand", {}, h("img", {src: "/ui/logo.svg", alt: "Crescer ai"})),
     h("button.btn.go.new", {onclick: () => S.go("home")}, icon2("plus"), "New chat"),
-    h("nav", {"aria-label": "Pages"}, item("board", worker ? "My tasks" : "Board"), !worker && [item("meetings", "Meetings"), item("decisions", "Decisions"), item("knowledge", "Knowledge"), item("bots", "Bots")]),
+    h("nav", {"aria-label": "Pages"}, item("board", worker ? "My tasks" : "Action items"), !worker && [item("needs", "Needs you", "decisions", waiting.length), item("meetings", "Meetings"), item("wiki", "Wiki"), item("bots", "Bots")]),
     !worker && h("hr"), !worker && h("nav", {"aria-label": "Set up"}, item("data", "Add data"), item("connect", "Connect"), item("team", "Team")), h("hr"),
     h(".past", {}, chats.length ? [h(".cap", {}, "Chats"), chats.map(row)] : h(".cap", {}, "Your chats will be listed here")),
     h(".who", {}, face(me.person.id), h(".grow", {}, h("b", {}, me.person.name), h(".small.mute", {}, me.tiers[me.person.tier])),

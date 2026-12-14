@@ -14,7 +14,8 @@ let seen = {who: "", project: ""};
 
 // ---- board ----
 export async function boardView() {
-  const tasks = await api("GET", "tasks"), now = today(), worker = S.me.person.tier === "labeller", board = h(".board");
+  const tasks = await api("GET", "tasks"), now = today(), worker = S.me.person.tier === "labeller";
+  const board = h(".board"), overview = h(".small.mute", {"aria-live": "polite"}), blank = h("div");
   const who = pick([["", "Everyone"], [me(), "Only mine"], ...S.me.people.filter(p => p.id !== me() && tasks.some(t => t.owner === p.id)).map(p => [p.id, p.name])], seen.who, {"aria-label": "Whose tasks", style: "width:auto"});
   const proj = pick([["", "All projects"], ...S.me.projects], seen.project, {"aria-label": "Project", style: "width:auto"});
   const move = async (t, to) => {
@@ -29,14 +30,24 @@ export async function boardView() {
   }
   function card(t) {
     const late = t.due && t.due < now && !["done", "dropped"].includes(t.status);
-    const el = h(".t", {role: "button", tabindex: "0", draggable: true, onclick: () => S.openItem(t.id), onkeydown: e => { if (e.key === "Enter") S.openItem(t.id); }}, h("span", {}, t.title), h(".row", {}, face(t.owner, true), t.owner !== "unassigned" && h("span", {}, person(t.owner)), t.due && h("span.pill" + (late ? ".bad" : ""), {}, day(t.due)), t.project && h("span.pill", {}, t.project)));
+    const el = h(".t", {role: "button", tabindex: "0", draggable: true, onclick: () => S.openItem(t.id), onkeydown: e => { if (e.key === "Enter") S.openItem(t.id); }}, h("span", {}, t.title), h(".row", {}, face(t.owner, true), t.owner !== "unassigned" && h("span", {}, person(t.owner)), t.due && h("span.pill" + (late ? ".bad" : ""), {}, day(t.due)), t.project && h("span.pill", {}, t.project)), t.source?.meeting && h("small.mute", {}, "From a meeting"));
     el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", t.id); e.dataTransfer.effectAllowed = "move"; el.classList.add("drag"); });
     el.addEventListener("dragend", () => el.classList.remove("drag"));
     return el;
   }
   function draw() {
     seen = {who: who.value, project: proj.value};
-    const show = tasks.filter(t => (!who.value || t.owner === who.value) && (!proj.value || t.project === proj.value));
+    const show = tasks.filter(t => t.status !== "dropped" && (!who.value || t.owner === who.value) && (!proj.value || t.project === proj.value));
+    overview.textContent = show.length && !worker ? `${show.filter(t => t.status !== "done").length} open · ${show.filter(t => t.source?.meeting).length} from meetings` : "";
+    board.hidden = !show.length;
+    blank.replaceChildren();
+    if (!show.length) {
+      const filtered = !!(who.value || proj.value);
+      blank.append(empty(filtered ? "No action items match these filters." : worker ? "No tasks have been assigned to you yet." : "No action items are visible to you yet.",
+        filtered ? h("button.btn", {onclick: () => { who.value = proj.value = ""; draw(); }}, "Clear filters")
+          : can("add_meeting") && h("button.btn", {onclick: () => pasteNote()}, "Paste a meeting note")));
+      return;
+    }
     board.replaceChildren(...COLS.map(([id, name]) => {
       const mine = show.filter(t => t.status === id).sort((a, b) => id === "done" ? b.id.localeCompare(a.id) : (a.due || "9").localeCompare(b.due || "9")), cut = id === "done" ? mine.slice(0, 12) : mine;
       const col = h("section.col", {"aria-label": name, "data-status": id}, h("header", {}, name, h("span.mute", {}, mine.length)), cut.map(card), mine.length > cut.length && h("p.small.mute", {style: "padding:4px 6px"}, `${mine.length - cut.length} older ones are in Knowledge`));
@@ -49,7 +60,9 @@ export async function boardView() {
   who.onchange = proj.onchange = draw; draw();
   const title = h("input", {placeholder: "Add a task and press Enter", "aria-label": "New task", required: true}), owner = !worker && ownerPick(me(), {"aria-label": "Owner", style: "width:auto"}), due = h("input", {type: "date", "aria-label": "Due", style: "width:auto"});
   const add = !worker && h("form.row", {onsubmit: run(async () => { tasks.push(await api("POST", "tasks", {title: title.value, owner: owner.value, due: due.value || null, project: proj.value})); title.value = due.value = ""; draw(); title.focus(); })}, h(".grow", {style: "min-width:240px"}, title), owner, due, h("button.btn.go", {type: "submit"}, "Add"));
-  return h(".page.wide", {}, head(worker ? "My tasks" : "Board", worker ? "Open a task to change where it stands." : "Drag a card to move it, or open it. Tasks from meeting notes land here by themselves.", !worker && h(".row", {}, who, proj)), add, board);
+  return h(".page.wide", {}, head(worker ? "My tasks" : "Action items",
+    worker ? "Open a task to change its status." : "Track assignments from meeting notes and tasks added by the team.",
+    !worker && h(".row", {}, who, proj)), add, overview, blank, board);
 }
 
 export function openTask(it) {

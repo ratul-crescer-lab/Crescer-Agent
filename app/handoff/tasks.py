@@ -60,7 +60,9 @@ def create(by, d):
              "stakeholders": d.get("stakeholders", []), "due": d.get("due") or None, "topics": tags.check_topics(d.get("topics", [])),
              "project": tags.check_project(d.get("project", "")), "source": {"manual": True, "by": by["id"]},
              "history": [{"date": core.now_iso()[:10], "by": by["id"], "from": None, "to": status, "note": "created by " + by["name"]}],
-             "review": "reviewed", "access": access, "created_by": by["id"]}
+             "review": d.get("review") or "reviewed", "access": access, "created_by": by["id"]}
+    if d.get("review_reason"):
+        front["review_reason"] = str(d["review_reason"])[:200]
     with core.LOCK:
         dump_md(_dir() / f"{tid}.md", front, d.get("notes", ""))
     indexes.rebuild("tasks")
@@ -81,7 +83,9 @@ def update(by, tid, d):
     boss = pp.can(by, "update_task_any") or (pp.can(by, "update_task_down") and (own or fm.get("created_by") == by["id"] or fm["owner"] == "unassigned" or _tier(fm["owner"]) < core.TIERS[by["tier"]]))
     if not boss and not own:
         raise PermissionError("you can only update your own tasks")
-    allowed = {"status", "notes"} if not boss else {"title", "status", "owner", "due", "topics", "project", "stakeholders", "access", "notes", "review"}
+    allowed = {"status", "notes", "review"} if not boss else {"title", "status", "owner", "due", "topics", "project", "stakeholders", "access", "notes", "review"}
+    if not boss and d.get("review", "reviewed") != "reviewed":
+        raise PermissionError("you can mark your own task as checked, nothing more")
     for k in d:
         if k not in allowed:
             raise PermissionError(f"you cannot change '{k}'")

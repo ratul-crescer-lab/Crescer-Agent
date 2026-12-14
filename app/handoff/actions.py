@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import bots, catalog, core, decisions, indexes, ingest, people as pp, search, sources, tags, tasks as tk
+from . import bots, catalog, core, decisions, directory, indexes, ingest, people as pp, search, sources, tags, tasks as tk
 from .extract import WEEKDAYS, is_note
 from .pipeline import load_people, resolve
 from .store import dump_md, file_hash, load_json, recording, save_json, write_atomic
@@ -87,6 +87,9 @@ def run(c: Ctx, name, args, confirmed=False):
         r = a["fn"](c, **args)
     if a["who"] != "labeller" or changed:
         core.audit(c.by["id"], f"{c.channel}.{a['name']}", r.say[:160])
+    if changed and a["name"] != "note.add":                       # note.add is logged by ingest, once per meeting
+        kind = a["name"].split(".")[0] if a["name"].split(".")[0] in ("task", "decision", "library") else "setup"
+        core.log(kind, f"{a['name']} {' '.join(r.ids[:6])} (from {c.channel})", c.by["id"])
     return r, None if a["confirm"] else _keep_undo(c.by, r.say, changed)
 
 
@@ -98,7 +101,7 @@ def _keep_undo(by, what, changed):
         if root not in path.parents or data in path.parents:
             continue
         rel = path.relative_to(root).as_posix()
-        if path.name.startswith("INDEX") or rel.startswith("knowledge/topics/") or rel == "knowledge/unfiled.md":
+        if path.name.startswith("INDEX") or rel.startswith(("knowledge/topics/", "wiki/graph/")) or rel in ("knowledge/unfiled.md", "log.md"):
             continue                                        # generated pages are rebuilt, not restored
         files[rel] = v
     if not files:
@@ -138,6 +141,8 @@ def undo(by, uid) -> dict:
         save_json(sources._known_file(), {k: i for k, i in known.items() if i not in gone})     # so the same file can be added again
         f.unlink()
     indexes.rebuild_all()
+    from . import library
+    library.rebuild()                                       # the Map and wiki/graph follow the folder after an Undo too
     core.audit(by["id"], "undo", u["what"][:160])
     return {"ok": True, "what": u["what"]}
 
@@ -242,12 +247,27 @@ def _folders(c):
                   f"Looked at connected folders. {len(ss)} found", [s["id"] for s in ss])
 
 
+@action("where", "Find where files are kept, by file type (s7k, xtf, las) or folder name. Uses only the file lists of connected folders.", {"what": "a file type or folder name, for example: s7k files"}, mcp=True)
+def _where(c, what=""):
+    r = directory.answer(c.view, what, asked=True)
+    if not r:
+        return Result(f"No connected folder holds anything matching '{what}'. Folders nobody connected are not known.", f"Looked in the directory for “{what}”. Nothing found")
+    return Result(r["text"], f"Looked in the directory for “{what}”. Found in {r['places']} connected folder{'s' * (r['places'] != 1)}", r["ids"])
+
+
 # ---- doing: done at once, with Undo ----
 @action("task.add", "Create a task.", {"title": "what has to be done", "owner": "a person, or me", "due": "a day such as Friday, or YYYY-MM-DD (optional)", "project": "optional", "notes": "optional"}, who="member", mcp=True)
 def _task_add(c, title="", owner="", due="", project="", notes=""):
     pid = _person(c, owner or "me")
-    t = tk.create(c.by, {"title": title, "owner": pid, "due": when(due) or None, "project": core.slug(project) if project else "", "topics": tags.suggest_topics(title + " " + notes), "notes": notes})
-    return Result("Created " + _line(t), f"Added a task for {_name(pid)}: {title}" + (f", due {t['due']}" if t["due"] else ""), [t["id"]])
+    words = title + " " + notes
+    proj = core.slug(project) if project else tags.suggest_project(words)          # WHY: sorted the same way with or without an AI
+    topics = tags.suggest_topics(words)
+    unclear = not proj and not topics
+    t = tk.create(c.by, {"title": title, "owner": pid, "due": when(due) or None, "project": proj, "topics": topics, "notes": notes,
+                         **({"review": "needs-review", "review_reason": "Which project or topic is this for?"} if unclear else {})})
+    filed = ", ".join(filter(None, [f"project {proj}" if proj else "", ("topics " + ", ".join(topics)) if topics else ""]))
+    return Result("Created " + _line(t) + (f" Filed under {filed}." if filed else " No project or topic matched, so it is in Needs you to sort."),
+                  f"Added a task for {_name(pid)}: {title}" + (f", due {t['due']}" if t["due"] else "") + (f" ({filed})" if filed else " (to sort in Needs you)"), [t["id"]])
 
 
 @action("task.update", "Change a task: its status, owner, due date, or add a note.", {"id": "task-0000", "status": "open, in-progress, blocked, done or dropped (optional)", "owner": "optional", "due": "optional", "note": "optional"}, who="member", mcp=True)
@@ -271,7 +291,7 @@ def _note(c, title="Meeting"):
     if len(c.message) < 80 or not is_note(c.message, title):
         raise ValueError("that message does not look like a meeting note. It needs a 'Next steps' or 'Action items' heading")
     name = ingest.add_pasted_note(title, c.message)
-    r = ingest.run_once()
+    r = ingest.run_once(only={name})
     m = next((x for x in r["meetings"] if sources._links(x["meeting"], name)), None)
     if not m:
         raise ValueError("the note could not be read")

@@ -1,12 +1,28 @@
-"""Bots: a name, a job, a personality, standing tasks, a choice of AI, and schedules. Stored as JSON in bots/<id>/.
-A bot looks things up and reports. It has no way to change or send anything: what it writes is kept in bots/<id>/output/."""
+"""Bots: the hands behind the grunt work. Each bot is a folder a person can read and edit:
+
+  bots/<id>/BOT.md     what it is for, how it behaves, what it does each run, the workflow it follows, what it may write, when it runs
+  bots/<id>/memory.md  what it should always know (optional)
+  bots/<id>/runs.md    one line per run that found something: what it read and what it made
+  bots/<id>/output/    the full record of each such run
+
+Editing BOT.md changes the bot. When it runs next and whether it has been failing is bookkeeping, kept in the app's data folder.
+Most bots look things up and report. A worker (like the meeting-notes bot) may also write, but only with the actions listed under
+`may` in its BOT.md, and only actions that can be undone. Nothing that needs a person's Confirm, ever."""
 import json
+import re
 from datetime import datetime
 
 from . import catalog, core, engines, people as pp, schedule as sch, tasks as tk
-from .store import load_json, save_json
+from .store import append_line, dump_md, load_json, load_md, save_json, write_atomic
 
-KINDS = {"builtin:ingest": "Built-in: reads meeting notes", "builtin:digest": "Built-in: daily brief", "llm": "AI agent"}
+KINDS = {"builtin:ingest": "Built-in: reads meeting notes", "builtin:digest": "Built-in: daily brief",
+         "builtin:librarian": "Built-in: library proposals", "llm": "AI agent"}
+WORKFLOW = {"builtin:ingest": "workflows/meeting-to-board/CONTEXT.md", "builtin:librarian": "workflows/library/CONTEXT.md"}
+WORKER = {"builtin:ingest": ["note.add", "task.add", "task.update", "decision.draft"], "builtin:librarian": ["library.propose"]}
+FRONT = ("id", "name", "kind", "enabled", "workflow", "may", "backend", "model", "max_access", "schedules", "created_by", "created")
+SCHED = ("id", "name", "spec", "task", "enabled")                                           # kept in BOT.md
+STATE = ("next_run", "last_run", "last_status", "failures")                                 # kept in the data folder
+SECTIONS = (("job", "Job"), ("personality", "How it behaves"), ("tasks", "Each run"))
 
 
 def _dir():
@@ -14,22 +30,120 @@ def _dir():
 
 
 def _file(bid):
-    return _dir() / bid / "bot.json"
+    return _dir() / bid / "BOT.md"
+
+
+def _state_file():
+    return core.data_dir() / "bot-state.json"
+
+
+def _sections(body) -> dict:
+    out, cur = {}, None
+    for line in body.splitlines():
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            cur = m.group(1).strip().lower()
+            out[cur] = []
+        elif cur:
+            out[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def _render(b) -> str:
+    parts = [f"# {b['name']}", ""]
+    for key, head in SECTIONS:
+        v = b.get(key)
+        text = "\n".join("- " + t for t in v) if key == "tasks" else (v or "").strip()
+        parts += [f"## {head}", text or "_Nothing yet._", ""]
+    if b.get("workflow"):
+        parts += ["## Workflow", f"Follows `{b['workflow']}`. Change the steps there, not here.", ""]
+    parts += ["## What it may write", "\n".join(f"- `{a}`" for a in b.get("may") or []) or "Nothing. It looks things up and reports.", ""]
+    return "\n".join(parts)
+
+
+OWN = {head.lower() for _, head in SECTIONS} | {"workflow", "what it may write"}
+
+
+def _extra(f) -> str:
+    """Sections a person added to BOT.md by hand. They are kept, word for word, every time the app saves the bot."""
+    if not f.exists():
+        return ""
+    keep, on = [], False
+    for line in load_md(f)[1].splitlines():
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            on = m.group(1).strip().lower() not in OWN
+        if on:
+            keep.append(line)
+    return "\n".join(keep).strip()
+
+
+def _read(f):
+    front, body = load_md(f)
+    if not front.get("id"):
+        return None
+    sec = _sections(body)
+    b = {"kind": "llm", "enabled": False, "backend": "", "model": "", "max_access": "staff", "schedules": [], **front}
+    b.setdefault("workflow", WORKFLOW.get(b["kind"], ""))
+    b.setdefault("may", list(WORKER.get(b["kind"], [])))
+    b["job"] = "" if sec.get("job") == "_Nothing yet._" else sec.get("job", "")
+    b["personality"] = "" if sec.get("how it behaves") == "_Nothing yet._" else sec.get("how it behaves", "")
+    b["tasks"] = [l.strip()[2:].strip() for l in sec.get("each run", "").splitlines() if l.strip()[:2] in ("- ", "* ")]
+    mem = f.parent / "memory.md"
+    b["memory"] = mem.read_text(encoding="utf-8").strip() if mem.exists() else ""
+    st = load_json(_state_file(), {}).get(b["id"], {})
+    for s in b["schedules"]:
+        s.update({k: st.get(s["id"], {}).get(k) for k in STATE})
+        s["failures"] = s.get("failures") or 0
+    return b
+
+
+def _migrate():
+    """Bots made before BOT.md existed were one bot.json each. Turn each into BOT.md once."""
+    for f in _dir().glob("*/bot.json"):
+        if not (f.parent / "BOT.md").exists():
+            save(json.loads(f.read_text(encoding="utf-8")))
+        f.unlink()
 
 
 def load_all():
-    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(_dir().glob("*/bot.json"))]
+    _migrate()
+    return [b for b in (_read(f) for f in sorted(_dir().glob("*/BOT.md"))) if b]
 
 
 def get(bid):
+    _migrate()
     f = _file(bid)
-    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    return _read(f) if f.exists() else None
 
 
 def save(b):
     f = _file(b["id"])
     f.parent.mkdir(parents=True, exist_ok=True)
-    save_json(f, b)
+    b.setdefault("workflow", WORKFLOW.get(b.get("kind", "llm"), ""))
+    b.setdefault("may", list(WORKER.get(b.get("kind", "llm"), [])))
+    old = load_md(f)[0] if f.exists() else {}
+    front = {k: v for k, v in old.items() if k not in FRONT} | {k: b[k] for k in FRONT if k in b}     # keys a person added by hand stay
+    front["schedules"] = [{k: s.get(k) for k in SCHED} for s in b.get("schedules", [])]
+    extra = _extra(f)
+    dump_md(f, front, _render(b) + ("\n" + extra if extra else ""))           # unchanged bots are not rewritten (dump_md compares)
+    mem = f.parent / "memory.md"
+    if (b.get("memory") or "").strip() or mem.exists():
+        write_atomic(mem, (b.get("memory") or "").strip() + "\n")
+    st = load_json(_state_file(), {})
+    st[b["id"]] = {"_checked": st.get(b["id"], {}).get("_checked")} | {s["id"]: {k: s.get(k) for k in STATE} for s in b.get("schedules", [])}
+    save_json(_state_file(), st)
+
+
+def checked(bid):
+    return load_json(_state_file(), {}).get(bid, {}).get("_checked")
+
+
+def _mark_checked(bid):
+    with core.LOCK:
+        st = load_json(_state_file(), {})
+        st.setdefault(bid, {})["_checked"] = core.now_iso()
+        save_json(_state_file(), st)
 
 
 def visible(p, b):
@@ -56,6 +170,14 @@ def _validate(b):
             raise ValueError("choose which AI it uses")
     if b.get("max_access", "staff") not in core.LEVELS:
         raise ValueError("unknown access level")
+    from .actions import ACTIONS
+    for a in b.get("may") or []:
+        if a == "library.propose" and b["kind"] == "builtin:librarian":
+            continue
+        if a not in ACTIONS:
+            raise ValueError(f"{a} is not one of the agent's actions (ACTIONS.md)")
+        if ACTIONS[a]["confirm"]:
+            raise ValueError(f"a bot may not {a}: that needs a person to press Confirm")
 
 
 def create(by, d):
@@ -67,6 +189,8 @@ def create(by, d):
     b = {"id": bid, "name": d["name"].strip(), "job": d.get("job", ""), "personality": d.get("personality", ""), "kind": d.get("kind", "llm"),
          "backend": d.get("backend", ""), "model": d.get("model", ""), "max_access": d.get("max_access", "staff"), "enabled": bool(d.get("enabled", False)),
          "tasks": [t.strip() for t in d.get("tasks", []) if t.strip()], "memory": d.get("memory", ""), "created_by": by["id"], "created": core.now_iso()}
+    b["workflow"] = WORKFLOW.get(b["kind"], "")
+    b["may"] = list(d["may"]) if "may" in d else list(WORKER.get(b["kind"], []))
     _validate(b)
     b["schedules"] = [_clean_schedule(s) for s in d.get("schedules", [])]
     with core.LOCK:
@@ -80,7 +204,8 @@ def update(by, bid, d):
     b = get(bid)
     if not b:
         raise KeyError(bid)
-    for k in ("name", "job", "personality", "backend", "model", "max_access", "enabled", "tasks", "memory"):
+    was_on = bool(b.get("enabled"))
+    for k in ("name", "job", "personality", "backend", "model", "max_access", "enabled", "tasks", "memory", "may"):
         if k in d:
             b[k] = d[k]
     if "tasks" in b:
@@ -88,7 +213,17 @@ def update(by, bid, d):
     _validate(b)
     with core.LOCK:
         save(b)
+    if b["kind"] == "builtin:ingest" and b.get("enabled") and not was_on:
+        import threading                                 # WHY: notes that arrived while it was off are read now, not at the next schedule
+        threading.Thread(target=run, args=(get(bid), "", "switched on"), daemon=True).start()
     return b
+
+
+def ingest_on() -> bool:
+    """Is the meeting-notes bot switched on? Notes found in Drive or a connected folder are only filed while it is.
+    No such bot at all (an old folder) counts as on, so nothing silently stops."""
+    b = next((x for x in load_all() if x.get("kind") == "builtin:ingest"), None)
+    return True if b is None else bool(b.get("enabled"))
 
 
 def delete(by, bid):
@@ -98,7 +233,10 @@ def delete(by, bid):
     if not f.exists():
         raise KeyError(bid)
     with core.LOCK:
-        f.unlink(); f.parent.rmdir() if not any(f.parent.iterdir()) else None
+        f.unlink()                                       # memory, runs and reports stay in the folder
+        st = load_json(_state_file(), {})
+        st.pop(bid, None)
+        save_json(_state_file(), st)
 
 
 def set_schedule(by, bid, d, sid=None):
@@ -170,6 +308,10 @@ def engine_of(b) -> str:
 
 
 def ready(b) -> tuple:
+    if b.get("kind") == "builtin:librarian":
+        from . import librarian
+        e = librarian.engine_for(b.get("backend", ""))
+        return (True, engines.ENGINES[e]["label"]) if e else (False, "The librarian needs a company or private-network model")
     if b.get("kind", "llm") != "llm":
         return True, "built in"
     e = engine_of(b)
@@ -195,15 +337,31 @@ def run(b, task_prompt="", trigger="manual", role="c-suite", level=None):
     try:
         kind = b.get("kind", "llm")
         if kind == "builtin:ingest":
+            if "note.add" not in (b.get("may") or []):
+                raise PermissionError("its BOT.md does not allow it to add meeting notes (note.add under may)")
             from . import ingest
             r = ingest.run_once()
-            out = r["detail"] + ("; unresolved names: " + ", ".join(r["unresolved"]) if r.get("unresolved") else "")
+            _mark_checked(b["id"])
+            if r.get("quiet"):                           # GUARD: nothing new costs nothing: no AI call, no report, no line in runs.md
+                return {**rec, "status": "ok", "quiet": True, "output": r["detail"], "finished": core.now_iso()}
+            out = _ingest_text(r)
         elif kind == "builtin:digest":
             out = digest_text()
             from . import channels
             sent = channels.deliver(digest_text, event="digest")      # each place gets a brief made for its own level
             if sent:
                 out += "\n\n(sent to: " + ", ".join(sent) + ")"
+        elif kind == "builtin:librarian":
+            if not b.get("enabled") or "library.propose" not in (b.get("may") or []):
+                raise PermissionError("the librarian is off or its BOT.md does not allow proposals")
+            from . import librarian
+            lvl = min(core.level_of(b.get("max_access", "staff")), core.TIERS[role], 3 if level is None else level)
+            result = librarian.run(b, _pseudo(lvl), str(task_prompt).strip())
+            _mark_checked(b["id"])
+            out = result["output"]
+            if result.get("quiet"):
+                return rec | {"status": "ok", "quiet": True, "output": out, "finished": core.now_iso()}
+            rec["status"] = result.get("status", "ok")
         else:
             e = engine_of(b)
             if not b.get("enabled"):
@@ -217,15 +375,40 @@ def run(b, task_prompt="", trigger="manual", role="c-suite", level=None):
             from . import chat
             out = engines.complete(e, chat.rules() + "\n\n" + persona(b), [{"role": "user", "content": f"Today is {started[:10]}.\n\n{job}\n\nTasks right now:\n{overview}\n\n{ctx}"}], model=b.get("model", ""))
             rec["sources"] = ids
-        rec.update(status="ok", output=out[:6000])
+        rec.update(status=rec.get("status", "ok"), output=out[:6000])
     except PermissionError as e:
         rec.update(status="blocked", error=str(e))
     except Exception as e:  # noqa: BLE001
         rec.update(status="failed", error=str(e)[:400])
     rec["finished"] = core.now_iso()
+    _keep(rec)
+    return rec
+
+
+def _ingest_text(r) -> str:
+    return r["detail"] + ("; failed: " + ", ".join(r["failed"]) if r.get("failed") else "") + ("; names not on the team list: " + ", ".join(r["unresolved"]) if r.get("unresolved") else "")
+
+
+def _keep(rec):
+    """The full record in output/, and one line in runs.md that a person can read at a glance."""
     with core.LOCK:
         save_json(_dir() / rec["bot"] / "output" / (rec["id"] + ".json"), rec)
-    return rec
+        f = _dir() / rec["bot"] / "runs.md"
+        head = "" if f.exists() else "# Runs\n\nOne line per run that found something. Newest last. Quiet runs are not listed.\n\n"
+        said = (rec.get("output") or rec.get("error") or "").strip().splitlines()
+        line = f"- {rec['started'][:16].replace('T', ' ')} · {rec['trigger']} · {rec['status']} · {(said[0] if said else '')[:200]}\n"
+        append_line(f, line, head)
+
+
+def notes_found(r, where):
+    """Notes picked up from Drive or a connected folder are read by the same workflow. Credit the meeting-notes bot, so its page shows them."""
+    if not r or r.get("quiet"):
+        return
+    b = next((x for x in load_all() if x.get("kind") == "builtin:ingest"), None)
+    if b:
+        now = core.now_iso()
+        _keep({"id": f"run-{datetime.now():%Y%m%d-%H%M%S-%f}-{b['id']}", "bot": b["id"], "trigger": "new notes in " + where, "started": now, "finished": now,
+               "task": "", "audience": b.get("max_access", "staff"), "status": "ok", "output": _ingest_text(r)})
 
 
 def runs(p, bid=None, limit=40):
@@ -252,11 +435,18 @@ def last_runs():
 
 
 def seed():
-    if load_all():
-        return                                                           # upgrades never touch a bot that exists
+    existing = load_all()
     c = {"id": "bootstrap", "name": "setup", "tier": "c-suite"}
     mk = lambda **kw: create(c, kw)
-    mk(name="Scribe", kind="builtin:ingest", max_access="exec-only", enabled=True, job="Reads new meeting notes and turns them into meetings, tasks and decisions to confirm.",
-       personality="Careful and literal. Never guesses an owner or a date.", tasks=["Check for new meeting notes"], schedules=[{"name": "Check for new meeting notes", "spec": "every 10m", "enabled": True}])
-    mk(name="Morning Brief", kind="builtin:digest", max_access="exec-only", enabled=True, job="Lists overdue, blocked and unassigned work, and the latest meetings.",
-       personality="Brief and direct. Problems first.", tasks=["Summarise overdue, blocked and unassigned tasks"], schedules=[{"name": "Weekday morning brief", "spec": "every weekday 9am", "enabled": True}])
+    if not existing:
+        mk(name="Meeting notes", kind="builtin:ingest", max_access="exec-only", enabled=True, job="Watches for new meeting notes (inbox, connected folders, Google Drive) and turns each into a meeting, tasks with the sentence each came from, and decisions for the decider to confirm.",
+           personality="Careful and literal. Never guesses an owner or a date.", tasks=["Check for new meeting notes"], schedules=[{"name": "Check for new meeting notes", "spec": "every 10m", "enabled": True}])
+        mk(name="Morning Brief", kind="builtin:digest", max_access="exec-only", enabled=True, job="Lists overdue, blocked and unassigned work, and the latest meetings.",
+           personality="Brief and direct. Problems first.", tasks=["Summarise overdue, blocked and unassigned tasks"], schedules=[{"name": "Weekday morning brief", "spec": "every weekday 9am", "enabled": True}])
+    if not core.settings().get("librarian_seeded"):
+        if not any(b["id"] == "librarian" or b["kind"] == "builtin:librarian" for b in existing):
+            mk(name="Librarian", kind="builtin:librarian", max_access="staff", enabled=False,
+               job="Proposes cited library pages and links from newly filed meetings and documents.",
+               personality="Copies evidence from the source and leaves publishing to a reviewer.",
+               tasks=["Check for new source revisions"], schedules=[{"name": "Check for new sources", "spec": "every 10m"}])
+        core.update_settings(lambda settings: settings.update(librarian_seeded=True))

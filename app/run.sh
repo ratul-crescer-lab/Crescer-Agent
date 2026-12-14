@@ -4,11 +4,15 @@
 set -u
 APP="$(cd "$(dirname "$0")" && pwd)"
 OUT="${HANDOFF_OUT:-$HOME/Claude_directories/Outputs/handoff-agent}"
+# This machine's own settings (the private address to listen on) live in $OUT/handoff.env, never in the code:
+#   HANDOFF_BIND=<tailscale-ip>
+# shellcheck disable=SC1091
+[ -f "$OUT/handoff.env" ] && . "$OUT/handoff.env"
 BIND="${HANDOFF_BIND:-127.0.0.1}"
 PORT="${HANDOFF_PORT:-8765}"
 mkdir -p "$OUT/run"
-# The knowledge folder and the app data are kept apart. Samples only on this demo.
-export HANDOFF_ROOT="${HANDOFF_ROOT:-$OUT/folder}" HANDOFF_DATA="${HANDOFF_DATA:-$OUT/data}" HANDOFF_SEED_SAMPLES="${HANDOFF_SEED_SAMPLES:-1}"
+# The knowledge folder and the app data are kept apart.
+export HANDOFF_ROOT="${HANDOFF_ROOT:-$OUT/folder}" HANDOFF_DATA="${HANDOFF_DATA:-$OUT/data}" HANDOFF_SEED_SAMPLES="${HANDOFF_SEED_SAMPLES:-0}"   # samples only when asked: HANDOFF_SEED_SAMPLES=1 ./run.sh start
 # shellcheck disable=SC1091
 source "$HOME/.venvs/claude_works/bin/activate"
 cd "$APP"

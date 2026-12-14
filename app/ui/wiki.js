@@ -1,0 +1,100 @@
+// The published library. Search and project pages work before any librarian proposals are published.
+import {S, api, day, empty, enc, h, icon, md, run} from "./lib.js";
+import {head} from "./data.js";
+
+const SHELVES = [
+  ["project", "Projects"], ["problem", "Problems"], ["method", "Methods"],
+  ["tool", "Tools"], ["client", "Clients"], ["location", "Directory"],
+];
+const LABEL = {project: "Project", problem: "Problem", method: "Method", tool: "Tool", client: "Client",
+  location: "Folder", task: "Action item", card: "Document", record: "Document", meeting: "Meeting",
+  decision: "Decision", person: "Person"};
+const pageKinds = new Set(SHELVES.map(([kind]) => kind));
+const open = entry => pageKinds.has(entry.kind) ? S.go("wiki", entry.id) : S.openItem(entry.id);
+const link = entry => entry.kind === "person" ? h("span", {}, entry.title)
+  : h("button.link", {onclick: () => open(entry)}, entry.title);
+
+function row(entry) {
+  return h("button.item.wiki-result", {onclick: () => open(entry)}, h("div", {},
+    h("b", {}, entry.title), entry.note && h("p", {}, entry.note)), h("span.small.mute", {}, LABEL[entry.kind] || entry.kind));
+}
+
+function welcome(pages) {
+  const projects = pages.filter(page => page.kind === "project");
+  const locations = pages.filter(page => page.kind === "location");
+  return h(".stack.wiki-home", {},
+    h("section.wiki-section", {}, h("h2", {}, "Projects"),
+      projects.length ? h(".wiki-projects", {}, projects.map(page =>
+        h("button.wiki-project", {onclick: () => open(page)}, icon("wiki"), h("strong", {}, page.title))))
+        : empty("No project pages are available.")),
+    h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "File directory"),
+      locations.length > 0 && h("button.link", {onclick: () => S.go("wiki", "shelf:location")}, "All folders")),
+      locations.length ? h(".list", {}, locations.slice(0, 6).map(row)) : empty("No connected folders are visible to you.")));
+}
+
+function relationList(title, relations, incoming) {
+  if (!relations.length) return;
+  return h("section.wiki-section", {}, h("h3", {}, title), relations.map(relation =>
+    h(".wiki-relation", {}, h(".row", {}, incoming && link(relation.page),
+      h("span.small.mute", {}, relation.kind), !incoming && link(relation.page)),
+      h("details", {}, h("summary", {}, "Came from"),
+        h("blockquote", {}, relation.quote),
+        h(".row.small", {}, link(relation.source), relation.date && h("span.mute", {}, day(relation.date)))))));
+}
+
+function article(page) {
+  const location = page.location;
+  const body = page.body.replace(location ? /^[\s\S]*?(?=^## )/m : /^# [^\n]+\n*/, "");
+  return h("article.wiki-article", {},
+    h(".wiki-title", {}, h("span.small.mute", {}, LABEL[page.kind]), h("h2", {}, page.title)),
+    location && h("dl.facts", {}, h("dt", {}, "Location"), h("dd", {}, location.where),
+      h("dt", {}, "Files"), h("dd", {}, location.files.toLocaleString()),
+      location.types.length > 0 && [h("dt", {}, "File types"), h("dd", {}, location.types.join(", "))],
+      location.checked && [h("dt", {}, "Checked"), h("dd", {}, location.checked.replace("T", " "))]),
+    body && h(".wiki-body.doc", {}, md(body)),
+    page.project_records && Object.entries(page.project_records).map(([name, items]) =>
+      h("section.wiki-section", {}, h("h3", {}, name), items.length ? h(".list", {}, items.map(row))
+        : h("p.mute.small", {}, "None available."))),
+    relationList("Related pages", page.related, false), relationList("What links here", page.backlinks, true));
+}
+
+export async function wikiView(arg) {
+  const {pages} = await api("GET", "wiki");
+  const selected = pages.find(page => page.id === arg);
+  const shelf = arg.startsWith("shelf:") ? SHELVES.find(([kind]) => `shelf:${kind}` === arg) : null;
+  const search = h("input", {type: "search", placeholder: "Search pages, decisions, meetings and action items", "aria-label": "Search Wiki"});
+  const navButton = (id, name, count) => h("button.wiki-nav-item", {
+    "aria-current": id === (shelf?.[0] ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
+    onclick: () => S.go("wiki", id),
+  }, h("span", {}, name), Number.isInteger(count) && h("span.small.mute", {}, count));
+  const nav = h("nav.wiki-nav", {"aria-label": "Wiki shelves"}, navButton("", "Overview"),
+    SHELVES.map(([kind, name]) => navButton(`shelf:${kind}`, name, pages.filter(page => page.kind === kind).length)));
+  const shelfPages = shelf && pages.filter(page => page.kind === shelf[0]);
+  const content = selected ? article(await api("GET", "wiki/" + enc(selected.id)))
+    : shelf ? h("section.wiki-section", {}, h("h2", {}, shelf[1]), shelfPages.length ? shelfPages.map(row)
+      : empty(shelf[0] === "location" ? "No connected folders are visible to you." : "No published pages on this shelf yet."))
+    : arg ? empty("That page is unavailable.", h("button.btn", {onclick: () => S.go("wiki")}, "Wiki overview")) : welcome(pages);
+  const results = h(".wiki-content", {}, content);
+  let timer, revision = 0;
+  search.oninput = () => {
+    clearTimeout(timer);
+    const query = search.value.trim(), current = ++revision;
+    if (!query) {
+      results.replaceChildren(content);
+      return;
+    }
+    timer = setTimeout(run(async () => {
+      const data = await api("GET", "wiki?q=" + enc(query));
+      if (current !== revision || !results.isConnected) return;
+      const matches = data.results.length ? data.results.map(row) : [empty("No matches in the records you can see.")];
+      results.replaceChildren(h("h2", {}, "Search results"), ...matches);
+    }), 180);
+  };
+  return h(".page.wide.wiki", {},
+    head("Wiki", "Browse project pages, source evidence and connected folders.",
+      h(".row", {}, h("button.btn", {onclick: () => S.go("board")}, "Action items"),
+        h("button.btn", {onclick: () => S.go("knowledge", "map")}, "Map"),
+        h("button.btn", {onclick: () => S.go("knowledge", "topics")}, "Topic directory"),
+        h("button.btn", {onclick: () => S.go("knowledge")}, "Search records"))),
+    search, h(".wiki-layout", {}, nav, results));
+}

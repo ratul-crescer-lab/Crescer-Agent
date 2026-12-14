@@ -1,6 +1,6 @@
 // The chat: home screen, conversation, and the message box with files, @ pointing and choice of AI.
 import {S, h, api, enc, icon, toast, run, dialog, field, levels, can, md, inline, sea, face, many, closeAll} from "./lib.js";
-import {upload, chooseFiles, chooseFolder, addFolder, browseHost} from "./data.js";
+import {upload, chooseFiles, chooseFolder, addFolder, mountFolder} from "./data.js";
 
 const busy = new Set();                                           // chats this page is sending to right now
 
@@ -94,7 +94,7 @@ function composer(c, hint) {
   function menu() {
     if (pop) return hide();
     show([{title: "Files", sub: "Documents, meeting notes, data", do: () => chooseFiles(f => add(f))}, {title: "A folder from this computer", sub: "Lists everything, reads the documents", do: () => chooseFolder(f => addFolder(f, () => {}))},
-      can("manage_bots") && {title: "A folder on " + S.me.host, sub: "Browse to it. Read where it is, never changed", do: () => browseHost(() => S.drawSide())}, {title: "Paste a meeting note", sub: "Becomes tasks and decisions to confirm", do: pasteNote}].filter(Boolean), "bottom:54px;left:4px");
+      can("manage_bots") && {title: "Mount a folder", sub: "Google Drive or a server. Read where it is, never changed", do: () => mountFolder(() => S.drawSide())}, {title: "Paste a meeting note", sub: "Becomes tasks and decisions to confirm", do: pasteNote}].filter(Boolean), "bottom:54px;left:4px");
     const off = e => { if (!el.contains(e.target)) { hide(); document.removeEventListener("mousedown", off); } }; document.addEventListener("mousedown", off);
   }
   // "@" points at a file, task, meeting or decision by name

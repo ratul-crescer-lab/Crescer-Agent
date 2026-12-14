@@ -65,30 +65,42 @@ export function addFolder(folder, done) {
     })}, "Add folder"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
 }
 
-// A folder on the machine the app runs on: click through, or paste a path.
-export function browseHost(done) {
+// A folder on the machine the app runs on, or on a server reached over SSH (where = {id, label}): click through, or paste a path.
+export function browseHost(done, where = {id: "here", label: S.me.host}) {
   let here = "";
+  const ssh = where.id !== "here", near = "&server=" + enc(where.id);
   const list = h(".picker"), path = h("input", {placeholder: "/data/surveys", "aria-label": "Folder path", spellcheck: "false"}), note = h("p.small.mute"), lvl = levels("exec-only"), nlvl = levels("staff"), prj = projects();
   const opts = h(".stack", {}, h("label.c", {}, h("input", {type: "checkbox", checked: true, id: "nt"}), h("span", {}, "Turn meeting notes found here into tasks and decisions", h("br"), h("small.hint", {}, "New notes are picked up every half hour."))),
     h(".row", {style: "align-items:end"}, h(".grow", {}, field("Who can see the files", lvl)), h(".grow", {}, field("Who can see tasks from its notes", nlvl))), field("Project", prj));
   const show = run(async p => {
-    const b = await api("GET", "browse?path=" + enc(p));
+    const b = await api("GET", "browse?path=" + enc(p) + (ssh ? near : ""));
     here = b.path; path.value = b.path;
-    note.textContent = b.path ? `${many(b.files, "file")} directly in this folder, ${many(b.dirs.length, "folder")} inside.` : `Folders on ${b.host} this app can open. System and hidden folders are left out.`;
+    note.textContent = b.path ? `${many(b.files, "file")} directly in this folder, ${many(b.dirs.length, "folder")} inside.` : ssh ? `Folders ${b.host} shares with the agent. Nothing else there can be opened.` : `Folders on ${b.host} this app can open. System and hidden folders are left out.`;
     list.replaceChildren(b.path ? h("button", {type: "button", onclick: () => show(b.parent)}, "← Back") : "", ...b.dirs.map(x => h("button", {type: "button", onclick: () => show(x.path)}, icon("folder"), x.name)));
     add.disabled = !here;
   });
   const add = h("button.btn.go", {type: "button", disabled: true, onclick: run(async () => {
     const t = add.textContent; add.textContent = "Looking through it...";
     try {
-      const s = await api("POST", "sources/host", {path: path.value, access: lvl.value, notes_access: nlvl.value, project: prj.value, notes: opts.querySelector("#nt").checked});
+      const s = await api("POST", ssh ? "sources/ssh" : "sources/host", {server: where.id, path: path.value, access: lvl.value, notes_access: nlvl.value, project: prj.value, notes: opts.querySelector("#nt").checked});
       d.close(); toast(`Connected ${s.name}: ${many(s.files, "file")}, ${s.size}`); done?.(s);
     } finally { add.textContent = t; }
   })}, "Connect this folder");
   path.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); show(path.value); } });
   path.addEventListener("input", () => add.disabled = !path.value.trim());
-  const d = dialog("Choose a folder on " + S.me.host, h("p.mute", {}, "The agent reads it where it is. Nothing is copied, moved or changed."), path, list, note, opts, h(".row", {}, add, h("button.btn", {type: "button", onclick: () => d.close()}, "Cancel")));
+  const d = dialog("Choose a folder on " + where.label, h("p.mute", {}, "The agent reads it where it is. Nothing is copied, moved or changed."), path, list, note, opts, h(".row", {}, add, h("button.btn", {type: "button", onclick: () => d.close()}, "Cancel")));
   show("");
+}
+
+// One place to start from, in chat and on the Add data page: Google Drive, a server over SSH, or the machine the app runs on.
+export async function mountFolder(done) {
+  const {places, drive} = await api("GET", "sources");
+  const go = (title, text, on, off) => h("button.way.pick", {type: "button", disabled: !!off, onclick: () => { d.close(); on(); }}, h("div", {}, h("h3", {}, title), h("p", {}, off || text)));
+  const d = dialog("Mount a folder", h("p.mute", {}, "The agent reads the folder where it is. Nothing is copied, moved or changed."),
+    ...places.map(x => go(x.id === "here" ? x.label + " (this server)" : x.label, x.id === "here" ? "Click through to a folder on the machine the app runs on." : "Click through to a folder there, over SSH. Read-only.",
+      () => browseHost(done, x), x.ready ? "" : "Needs a one-time setup on this server. See the README, “Connecting servers”.")),
+    go("Google Drive", !drive.ready ? "Needs one setup by a C-suite member." : drive.reads === "notes" ? "Connected to " + drive.email + " for meeting notes only. Open Add data to change it." : "Share a folder with " + drive.email + " as Viewer. The agent sees it within half an hour.",
+      () => !drive.ready ? driveSetup(drive, done) : drive.reads === "notes" ? S.go("data") : copy(drive.email)));
 }
 
 function otherServer(done) {
@@ -110,18 +122,45 @@ function otherServer(done) {
     })}, "Get the command"), out);
 }
 
+// Google Drive, set up once by a C-suite member. Signing in with an account is the usual way: it finds Gemini meeting notes wherever they are kept.
 function driveSetup(st, done) {
+  let file = "";
+  const lvl = levels("exec-only"), nlvl = levels("staff"), chosen = h("span.mute", {}, "No file chosen"), back = h("input", {placeholder: "http://127.0.0.1:8790/?state=...&code=...", spellcheck: "false"});
+  const reads = pick([["notes", "Only Gemini meeting notes (for a person's own account)"], ["shared", "Everything shared with it (for the agent's own account)"]], "notes");
+  const a = (u, t) => h("a", {href: u, target: "_blank", rel: "noopener noreferrer"}, t), step2 = h(".stack", {hidden: true});
+  const choose = h("button.btn", {type: "button", onclick: () => { const i = h("input", {type: "file", accept: ".json", onchange: async () => { file = await i.files[0].text(); chosen.textContent = i.files[0].name; }}); i.click(); }}, "Choose the file");
+  const finish = h("button.btn.go", {onclick: run(async () => {
+    if (!back.value.trim()) throw new Error("Paste the address of the page Google opened");
+    const r = await api("POST", "drive/signin/finish", {address: back.value}); d.close(); toast("Google Drive is connected: " + r.email); done();
+  })}, "Connect");
+  const d = dialog("Connect Google Drive",
+    h("p", {}, "Done once, by one person, in about ten minutes. The agent can only read. It never changes, moves or deletes anything."),
+    h("ol.steps-n", {},
+      h("li", {}, "Open ", a("https://console.cloud.google.com/projectcreate", "Google Cloud"), " with the company account and create a project called Crescer agent. Turn on the ", a("https://console.cloud.google.com/apis/library/drive.googleapis.com", "Google Drive API"), "."),
+      h("li", {}, "Open ", a("https://console.cloud.google.com/auth/branding", "the sign-in screen settings"), ", choose Internal, and name it Crescer agent."),
+      h("li", {}, "Open ", a("https://console.cloud.google.com/apis/credentials", "Credentials"), ", then Create credentials, OAuth client ID, type Desktop app. Download the .json file it offers."),
+      h("li", {}, "Choose that file here: ", choose, " ", chosen)),
+    field("What the agent reads from the account", reads, "Notes are found by name, wherever they are stored."),
+    h(".row", {style: "align-items:end"}, h(".grow", {}, field("Who can see what it reads", lvl)), h(".grow", {}, field("Who can see tasks from meeting notes", nlvl))),
+    h("button.btn.go", {style: "justify-self:start", onclick: run(async () => {
+      if (!file) throw new Error("Choose the file from step 3 first");
+      const r = await api("POST", "drive/signin", {client_file: file, reads: reads.value, access: lvl.value, notes_access: nlvl.value});
+      window.open(r.url, "_blank", "noopener"); step2.hidden = false; back.focus();
+    })}, "Sign in with Google"),
+    step2, h("details", {}, h("summary.small", {}, "Use a key file instead (service account)"), keyWay(st, lvl, nlvl, () => { d.close(); done(); })),
+    h(".row", {}, h("button.btn", {onclick: () => d.close()}, "Cancel")));
+  step2.append(h("p", {}, "Sign in with the account that should be read: the agent's own address, or yours. After you allow it, Google opens a page that cannot be reached. That is expected. Copy that page's whole address and paste it here."), back, h(".row", {}, finish));
+}
+
+function keyWay(st, lvl, nlvl, done) {
   let key = "";
-  const lvl = levels("exec-only"), nlvl = levels("staff"), chosen = h("span.mute", {}, "No file chosen");
+  const chosen = h("span.mute", {}, "No file chosen");
   const a = (u, t) => h("a", {href: u, target: "_blank", rel: "noopener noreferrer"}, t);
-  const d = dialog("Set up Google Drive once",
-    h("p", {}, "This gives the agent its own Google address. Afterwards, anyone shares a folder with that address the way they share with a colleague, and this page is never needed again."),
-    h("ol.steps-n", {}, h("li", {}, "Open ", a("https://console.cloud.google.com/projectcreate", "Google Cloud"), " with the company account and create a project called Crescer agent."), h("li", {}, "Turn on the ", a("https://console.cloud.google.com/apis/library/drive.googleapis.com", "Google Drive API"), "."),
-      h("li", {}, "Open ", a("https://console.cloud.google.com/iam-admin/serviceaccounts", "Service accounts"), ", create one called crescer-agent, and skip the optional steps."), h("li", {}, "Open it, go to Keys, then Add key, Create new key, JSON. A file downloads."), h("li", {}, "Choose that file here.")),
-    h(".row", {}, h("button.btn", {type: "button", onclick: () => { const i = h("input", {type: "file", accept: ".json", onchange: async () => { key = await i.files[0].text(); chosen.textContent = i.files[0].name; }}); i.click(); }}, "Choose the key file"), chosen),
-    h(".row", {style: "align-items:end"}, h(".grow", {}, field("Who can see files shared with it", lvl)), h(".grow", {}, field("Who can see tasks from meeting notes", nlvl))),
-    h("p.small.mute", {}, "The agent can only read, and only what is shared with it. The key is stored on " + S.me.host + " and never shown again. Delete the downloaded file afterwards."),
-    h(".row", {}, h("button.btn.go", {onclick: run(async () => { if (!key && !st.ready) throw new Error("Choose the key file first"); await api("PUT", "drive", {key_file: key, access: lvl.value, notes_access: nlvl.value}); d.close(); toast("Google Drive is connected"); done(); })}, "Connect"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
+  return h(".stack", {},
+    h("p.small.mute", {}, "A key file gives the agent an address of its own. It sees only folders shared with that address. It cannot be invited to meetings, so it gets meeting notes only if someone shares the notes folder with it."),
+    h("ol.steps-n", {}, h("li", {}, "In the same project, open ", a("https://console.cloud.google.com/iam-admin/serviceaccounts", "Service accounts"), ", create one called crescer-agent, and skip the optional steps."), h("li", {}, "Open it, go to Keys, then Add key, Create new key, JSON. A file downloads."), h("li", {}, "Choose that file here.")),
+    h(".row", {}, h("button.btn", {type: "button", onclick: () => { const i = h("input", {type: "file", accept: ".json", onchange: async () => { key = await i.files[0].text(); chosen.textContent = i.files[0].name; }}); i.click(); }}, "Choose the key file"), chosen,
+      h("button.btn", {onclick: run(async () => { if (!key && !st.ready) throw new Error("Choose the key file first"); await api("PUT", "drive", {key_file: key, access: lvl.value, notes_access: nlvl.value}); toast("Google Drive is connected"); done(); })}, "Connect with the key")));
 }
 
 function files(s) {
@@ -141,7 +180,7 @@ function edit(s, done) {
 }
 
 export async function dataView() {
-  const {sources, drive} = await api("GET", "sources"), boss = can("manage_bots"), lead = can("add_record"), again = () => S.refresh();
+  const {sources, drive, places} = await api("GET", "sources"), boss = can("manage_bots"), lead = can("add_record"), again = () => S.refresh();
   if (!lead) return h(".page", {}, head("Data", "Folders and files the agent can read."), h("p", {}, "Project leads and the C-suite add files and folders. Ask one of them, or ask in chat what is already here."), list(sources, again));
   const lvl = levels("staff"), log = h(".list");
   const take = async (fs, folders = []) => {
@@ -161,11 +200,13 @@ export async function dataView() {
       h(".row", {style: "justify-content:center"}, h("button.btn.go", {onclick: () => chooseFiles(fs => take(fs))}, "Choose files"), h("button.btn", {onclick: () => chooseFolder(f => addFolder(f, again))}, "Choose a folder")), h("label.row.small", {}, "Visible to", h("span", {style: "width:170px"}, lvl))),
     log, sources.length > 0 && h("section", {}, h("h2", {style: "margin-bottom:12px"}, "Connected"), list(sources, again)),
     h("section", {}, h("h2", {style: "margin-bottom:12px"}, sources.length ? "Connect another folder" : "Keep a folder connected"),
-      boss && way("A folder on " + S.me.host, "Click through to it, or paste its path. New files and notes are picked up by themselves.", h("button.btn", {onclick: () => browseHost(again)}, "Browse")),
+      boss && h("div", {}, ...places.map(x => way("A folder on " + x.label, x.id === "here" ? "Click through to it, or paste its path. New files and notes are picked up by themselves." : "Reached over SSH with a key that can only list and read. New files and notes are picked up by themselves.",
+        x.ready ? h("button.btn", {onclick: () => browseHost(again, x)}, "Browse") : h("span.mute.small", {}, "Needs a one-time setup. See the README, “Connecting servers”.")))),
       boss && way("A folder on another server", "Run one line there, for example on Bali. It sends file names only.", h("button.btn", {onclick: () => otherServer(again)}, "Get the command")),
       drive.ready
-        ? way("Google Drive", "Share any folder with this address as Viewer. The agent sees what is shared and nothing else.", h("code", {}, drive.email), h("button.btn", {onclick: () => copy(drive.email)}, "Copy address"), drive.source && h("button.btn", {onclick: run(async () => { const s = await api("POST", `sources/${drive.source.id}/refresh`, {}); toast(s.problem ? "Google says: " + s.problem : `Drive: ${many(s.files, "file")} shared with the agent`, {bad: !!s.problem}); again(); })}, "Check now"), boss && h("button.btn.quiet", {onclick: () => sure("Disconnect Google Drive?", "The agent's key is deleted from this server. Shared folders stay as they are.", "Disconnect", async () => { await api("DELETE", "drive"); again(); })}, "Disconnect"))
-        : way("Google Drive", boss ? "Needs one setup, about ten minutes, by whoever looks after the company's Google account. After that people just share a folder. Until then, download files from Drive and drop them above." : "Not set up yet. Until it is, download files from Drive and drop them above.", boss && h("button.btn", {onclick: () => driveSetup(drive, again)}, "Set up once"))));
+        ? way("Google Drive", drive.reads === "notes" ? `Reads the Gemini meeting notes ${drive.email} can see, wherever they are kept, and nothing else. New notes are picked up within half an hour.` : "Share any folder with this address as Viewer. The agent sees what is shared and nothing else.",
+          h("code", {}, drive.email), drive.reads !== "notes" && h("button.btn", {onclick: () => copy(drive.email)}, "Copy address"), drive.source && h("button.btn", {onclick: run(async () => { const s = await api("POST", `sources/${drive.source.id}/refresh`, {}); toast(s.problem ? "Google says: " + s.problem : `Drive: ${many(s.files, "file")} found`, {bad: !!s.problem}); again(); })}, "Check now"), boss && h("button.btn.quiet", {onclick: () => sure("Disconnect Google Drive?", "The agent's sign-in is deleted from this server. Nothing on Drive changes, and tasks already made from notes stay.", "Disconnect", async () => { await api("DELETE", "drive"); again(); })}, "Disconnect"))
+        : way("Google Drive", boss ? "Needs one setup, about ten minutes, by one C-suite member. Sign in once and the agent finds the Gemini meeting notes that account can see. Until then, download notes from Drive and drop them above." : "Not set up yet. Until it is, download files from Drive and drop them above.", boss && h("button.btn", {onclick: () => driveSetup(drive, again)}, "Set up once"))));
 }
 export const head = (title, text, ...right) => h("header.head", {}, h(".grow", {}, h("h1", {}, title), text && h("p", {}, text)), right);
 
@@ -173,5 +214,5 @@ function list(sources, again) {
   if (!sources.length) return empty("No folders yet. Files you drop are in Knowledge.");
   return h("div", {}, sources.map(s => h(".item", {}, h("div", {}, h(".row", {}, h("b", {}, s.name), h("span.pill", {}, S.me.levels[s.access]), s.problem && h("span.pill.bad", {}, s.problem)),
     h("p", {}, `${s.kind_label}: ${s.kind === "drive" ? s.path : `${s.host}, ${s.path}`}`), h("p", {}, `${many(s.files || 0, "file")}, ${s.size}. ${many(s.readable || 0, "document")} read. Checked ${ago(s.checked)}.`)),
-    h(".row", {}, h("button.btn.small", {onclick: () => files(s)}, "Files"), s.kind === "host" && can("add_record") && h("button.btn.small", {onclick: run(async () => { await api("POST", `sources/${s.id}/refresh`, {}); toast("Checked again"); again(); })}, "Check now"), can("manage_bots") && s.kind !== "drive" && h("button.btn.small", {onclick: () => edit(s, again)}, "Change")))));
+    h(".row", {}, h("button.btn.small", {onclick: () => files(s)}, "Files"), (s.kind === "host" || s.kind === "ssh") && can("add_record") && h("button.btn.small", {onclick: run(async () => { await api("POST", `sources/${s.id}/refresh`, {}); toast("Checked again"); again(); })}, "Check now"), can("manage_bots") && s.kind !== "drive" && h("button.btn.small", {onclick: () => edit(s, again)}, "Change")))));
 }

@@ -1,13 +1,13 @@
 """The web server: the screens, the JSON API behind them, /mcp for people's own agents, and the two addresses the folder helper uses.
 People sign in with a personal key (header X-Key). Plain HTTP, so use it on a private network only (Tailscale encrypts the traffic).
-    python -m handoff.server --bind 127.0.0.1 --port 8765"""
+    python -m handoff.server --bind <tailscale-ip> --port 8765"""
 import argparse, json, os, re, sys, tempfile, time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import actions, bots, catalog, channels, chat, core, decisions, drive, engines, indexes, ingest, mcp, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk
+from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, indexes, ingest, mcp, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
 from .store import recording
 
 UI = core.APP / "ui"
@@ -47,11 +47,19 @@ def _item(me, d, q, iid):
     if not it:
         raise KeyError(iid)
     names = [search.item(me, x) for x in dict.fromkeys(it.get("links", []))]
-    return it | {"links": [{"id": x["id"], "title": x["title"], "kind": x["kind"]} for x in names if x], "text": (it.get("text") or "")[:20000], "file": bool(sources.original(me, it["id"]))}
+    return it | {"links": [{"id": x["id"], "title": x["title"], "kind": x["kind"]} for x in names if x], "text": (it.get("text") or "")[:20000], "file": not it.get("page") and bool(sources.original(me, it["id"]))}
 
 
 @route("GET", "search")
 def _search(me, d, q): return search.find(me, q.get("q", ""), min(int(q.get("n") or 12), 40))
+
+
+@route("GET", "wiki")
+def _wiki(me, d, q): return wiki.index(me, q.get("q", "")[:300])
+
+
+@route("GET", "wiki/{id}")
+def _wiki_page(me, d, q, iid): return wiki.page(me, iid)
 
 
 # ---- chat ----
@@ -136,7 +144,7 @@ def _note(me, d, q):
         raise ValueError("paste the note first")
     with recording() as ch:
         name = ingest.add_pasted_note(d.get("title") or "Pasted meeting", d["text"])
-        m = next((m for m in ingest.run_once(floors={name: access})["meetings"] if sources._links(m["meeting"], name)), None)
+        m = next((m for m in ingest.run_once(floors={name: access}, only={name})["meetings"] if sources._links(m["meeting"], name)), None)
     if not m:
         raise ValueError("that does not look like a meeting note. It needs a Next steps or Action items part")
     return {"id": m["meeting"], "title": m["title"], "text": sources.note_report(m), "undo": actions.keep_undo(me, m["title"], ch)}
@@ -144,6 +152,18 @@ def _note(me, d, q):
 
 @route("GET", "decisions")
 def _decisions(me, d, q): return {"decisions": decisions.list_for(me), "drafts": [x | {"mine": decisions.may_confirm(me, x)} for x in decisions.drafts_for(me)]}
+
+
+@route("GET", "needs")
+def _needs(me, d, q): return chat.needs_you(me)
+
+
+@route("POST", "library/proposals/{id}/review")
+def _library_review(me, d, q, pid):
+    from . import librarian
+    if type(d.get("approve")) is not bool:
+        raise ValueError("choose to approve or dismiss")
+    return librarian.review(me, pid, d["approve"], d.get("feedback", ""))
 
 
 @route("POST", "decisions")
@@ -197,15 +217,19 @@ def _tag(me, d, q): return {"tag": tags.approve(me, d.get("tag", ""), d.get("mea
 
 # ---- add data ----
 @route("GET", "sources")
-def _src(me, d, q): return {"sources": sources.list_for(me), "drive": drive.status(me)}
+def _src(me, d, q): return {"sources": sources.list_for(me), "drive": drive.status(me), "places": sources.places(me) if pp.can(me, "manage_bots") else []}
 
 
 @route("GET", "browse")
-def _browse(me, d, q): return sources.browse(me, q.get("path", ""))
+def _browse(me, d, q): return sources.browse(me, q.get("path", ""), q.get("server", ""))
 
 
 @route("POST", "sources/host")
 def _s_host(me, d, q): return sources.add_host(me, d.get("path", ""), d.get("name", ""), d.get("access", "exec-only"), d.get("notes_access", "staff"), d.get("project", ""), d.get("notes", True))
+
+
+@route("POST", "sources/ssh")
+def _s_ssh(me, d, q): return sources.add_ssh(me, d.get("server", ""), d.get("path", ""), d.get("name", ""), d.get("access", "exec-only"), d.get("notes_access", "staff"), d.get("project", ""), d.get("notes", True))
 
 
 @route("POST", "sources/browser")
@@ -248,6 +272,14 @@ def _drive_on(me, d, q): return drive.connect(me, d)
 
 @route("DELETE", "drive")
 def _drive_off(me, d, q): return drive.disconnect(me)
+
+
+@route("POST", "drive/signin")
+def _drive_signin(me, d, q): return drive.sign_in(me, d)
+
+
+@route("POST", "drive/signin/finish")
+def _drive_signin_done(me, d, q): return drive.finish_sign_in(me, d)
 
 
 # ---- connect ----
@@ -305,7 +337,9 @@ def _bots(me, d, q):
             lr = last.get(b["id"])
             show = lr and core.level_of(lr.get("audience", "staff")) <= pp.clearance(me)
             out.append(b | {"ready": ok, "why": why, "schedules": [s | {"words": _words(s["spec"])} for s in b.get("schedules", [])],
-                            "last": {"started": lr["started"], "status": lr["status"], "text": (lr.get("output") or lr.get("error") or "")[:4000]} if show else None})
+                            "last": {"started": lr["started"], "status": lr["status"], "text": (lr.get("output") or lr.get("error") or "")[:4000]} if show else None,
+                            "checked": max([s["last_run"] for s in b.get("schedules", []) if s.get("last_run")] + [bots.checked(b["id"]) or ""], default="") or None,
+                            "file": f"bots/{b['id']}/BOT.md", "text": bots._file(b["id"]).read_text(encoding="utf-8").split("---", 2)[-1].strip()})
     return out
 
 
@@ -565,6 +599,7 @@ def main():
     for f in core.data_dir().glob("upload-*"):                                # left over from an interrupted upload
         f.unlink(missing_ok=True)
     seed.run()
+    directory.ensure()
     if not a.no_scheduler:
         scheduler.start()
     srv = Server((a.bind, a.port), H)

@@ -16,11 +16,12 @@ Handoff-Agent/
 ├── knowledge/              cards/ topics/ tags.md locations.md unfiled.md proposals.md
 ├── meetings/  tasks/  people/  handoffs/     one file per item, each with a generated INDEX.md
 ├── decisions/              registers per project, restricted.md, drafts/, INDEX.md
-├── bots/                   one folder per bot, with its output/
+├── bots/                   one folder per bot: BOT.md, memory.md, runs.md, output/
 ├── gap-engine/gaps.md      what is broken or unknown
-├── wiki/                   orientation pages and standards
+├── skills/                 one folder per skill: SKILL.md, listed in skills/README.md
+├── wiki/                   orientation, library shelves, locations/ and graph/ (generated)
 ├── app/                    the app: login, clock, connections, screens (no knowledge lives there)
-└── .claude/skills/         wrappers that point at the workflows
+└── .claude/skills/         wrappers that point at the workflows and skills/
 ```
 Outside the folder, in the app's data directory: settings, secrets, login key hashes, people's chats, undo copies, the file lists and text of connected folders, audit log, run state, outbox.
 
@@ -102,3 +103,67 @@ Generated. Every card, meeting, task and active decision tagged with the topic, 
 
 ### Index  (`<folder>/INDEX.md`)
 Generated. One line per item at staff level or below. Past 200 lines the oldest move to `INDEX-archive.md`.
+
+### Location  (`wiki/locations/<source id>.md`)
+Generated from a connected folder's file list whenever it is checked; never edited by hand. Header: `id` (the source id), `title`, `where` (machine and path), `kind`, `server`, `path`, `access`, `project`, `card`, `files`, `types`, `checked`.
+Body: each kind of file and its main folders, then every folder (up to 300) with its file count, kinds and newest date. `INDEX.md` lists folders at staff level or below.
+"Where are the S7K files?" is answered from these lists alone, with no AI.
+
+### Library page (`wiki/problems/`, `wiki/methods/`, `wiki/tools/`, `wiki/clients/`, `wiki/projects/`)
+
+One Markdown file per entity. The filename is its lowercase, hyphenated slug. Project slugs come from the approved projects in `knowledge/tags.md`. Give each page a title, explicit `access` level and a plain-English brief. Use a single-line JSON array for structured frontmatter, as elsewhere in the folder. This example uses illustrative IDs and evidence.
+
+```md
+---
+id: "problem:striped-grid"
+title: "Striped grid"
+access: "staff"
+library_links: [{"kind":"solved by","to":"method:running-median","source":"mtg-0002","quote":"The running median removed the stripe.","date":"2026-12-08"}]
+---
+
+# Striped grid
+```
+
+The page supplies the starting ID by default. To record an incoming relationship, put the explicit `from` and `to` on the destination page. The declaring page must be an endpoint. Tasks, meetings and document cards can also declare relationships using `library_links`. Confirmed decisions stay in their registers and can be linked from the destination page.
+
+| Relationship | From | To |
+|---|---|---|
+| `solved by`, `tried` | Problem | Method |
+| `uses` | Method, task | Tool |
+| `for` | Problem, task | Client, project |
+| `worked on by` | Any library graph entity | Person |
+| `kept in` | Problem, method, tool, document card | Directory location |
+| `decided in` | Confirmed decision | Problem, method |
+
+Use the existing IDs for tasks, meetings, decisions and cards, `person:<id>` for people, and `src-N` for directory locations. Each link cites a meeting or document card under `source` and includes the sentence under `quote`. Use the evidence date in YYYY-MM-DD format. Omitting `date` uses the source's date, when known. Verify each quotation against the original before filing it. Give an authored page a level that covers the material written in it, including its link metadata. The app also checks access to both endpoints and the evidence before returning a relationship.
+
+### Library graph (`wiki/graph/`)
+
+From `app/`, run `python -B -m handoff.library` after editing pages, including changes to evidence or access. It builds `nodes.csv`, `edges.csv` and `INDEX.md` and reports malformed or unresolved links to the maintainer. The exports contain staff material and below. The `source`, `quote` and `date` columns answer where each link came from. Start with the index, then open the cited page or existing card using its ID in `nodes.csv`. Cards keep their existing home under `knowledge/cards/`. The app reads the same Markdown directly and applies the signed-in person's access.
+
+### Library proposal (`wiki/proposals/lib-<revision>.md`)
+
+A librarian draft for one source revision. The header stores the source ID, title, date and access level, and the proposed links with their exact excerpts and any new page titles. Needs you displays pending drafts to leads and executives who can still see the source and its existing endpoints. Approval adds pages or links to the library, with Undo. Dismissal records the review without publishing. Rerun the graph export after publishing if people use the file-only index.
+
+A reviewer can select a rejection reason in Needs you. The reason becomes fixed prompt guidance for future runs that can still see that source. Undoing dismissal removes its contribution. Recent automatic guard failures also contribute fixed guidance. The app records these failure categories in its runtime data.
+
+### Skill  (`skills/<id>/SKILL.md`)
+Header: `id`, `name`, `does`, `use_when`, `needs`, `state` (listed | ready | retired), `source`, `added`. Body: the procedure. See `skills/README.md`.
+
+### Bot  (`bots/<id>/BOT.md`)
+```yaml
+id: meeting-notes
+name: Meeting notes
+kind: builtin:ingest | builtin:digest | llm
+enabled: true
+workflow: workflows/meeting-to-board/CONTEXT.md   # the steps it follows; change them there
+may: ["note.add", "task.add", "task.update", "decision.draft"]   # what it may write. Only actions without "Confirm first". Empty: reports only
+backend: ""            # which AI, for llm bots. Empty: the company default
+model: ""
+max_access: exec-only  # the highest level it may read
+schedules: [{"id": "...", "name": "Check for new meeting notes", "spec": "every 10m", "task": "", "enabled": true}]
+created_by, created
+```
+Body: `## Job`, `## How it behaves`, `## Each run` (one bullet per thing it does), then `## Workflow` and `## What it may write` (written for people; the fields above are what counts).
+Beside it: `memory.md` (what it should always know), `runs.md` (one line per run that found something; quiet runs are not listed), `output/` (the full record of each run).
+When each schedule runs next, and how often it has failed, is kept in the app's data folder, not here.

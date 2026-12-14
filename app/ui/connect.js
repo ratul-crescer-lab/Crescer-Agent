@@ -30,7 +30,7 @@ function agentSetup(tool, again) {
 const KEYS = {claude: ["https://platform.claude.com/settings/keys", "Claude Console", "starts with sk-ant-"], codex: ["https://platform.openai.com/api-keys", "OpenAI dashboard", "starts with sk-"]};
 function engineSetup(e) {
   if (e.id === "local") {
-    const u = h("input", {placeholder: "http://10.0.0.5:11434", spellcheck: "false"}), d = dialog("A model on our network", h("p", {}, "Ollama, vLLM, LM Studio or anything that speaks the same protocol. Paste its address."), field("Address", u, "It must be on our own network or Tailscale."),
+    const u = h("input", {placeholder: "http://<model-server-address>:11434", spellcheck: "false"}), d = dialog("A model on our network", h("p", {}, "Ollama, vLLM, LM Studio or anything that speaks the same protocol. Paste its address."), field("Address", u, "It must be on our own network or Tailscale."),
       h(".row", {}, h("button.btn.go", {onclick: run(async () => { const r = await api("PUT", "engines/local", {url: u.value}); d.close(); toast(`Connected. It is running ${r.model || "a model"}.`); S.reload(); })}, "Connect"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
     return;
   }

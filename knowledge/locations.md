@@ -1,6 +1,6 @@
 # Storage Locations
 
-Where company material lives and how the agent reads it. Read-only everywhere. The folders actually connected right now are cards in `knowledge/cards/` with a `source_id`, and are listed in the app under Add data.
+Where company material lives and how the agent reads it. Read-only everywhere. The folders actually connected right now are cards in `knowledge/cards/` with a `source_id`, and are listed in the app under Add data. What is inside each one, folder by folder: `wiki/locations/` (generated).
 
 | Name | Kind | Holds | How the agent reads it | Status |
 |---|---|---|---|---|
