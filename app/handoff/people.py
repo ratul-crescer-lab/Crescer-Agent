@@ -6,9 +6,9 @@ from .store import dump_md, load_json, load_md, save_json
 
 # What each tier may do. Edit here to change company policy.
 CAN = {
-    "c-suite":  {"manage_people", "manage_bots", "create_task_any", "update_task_any", "delete", "add_meeting", "add_record", "ask", "run_bot", "see_all_tasks"},
-    "lead":     {"create_task_down", "update_task_down", "add_meeting", "add_record", "ask", "run_bot", "see_all_tasks"},
-    "member":   {"create_task_self", "ask", "run_bot", "see_all_tasks"},
+    "c-suite":  {"manage_people", "manage_bots", "create_task_any", "update_task_any", "delete", "add_meeting", "add_record", "ask", "run_bot", "see_all_tasks", "add_note", "brief"},
+    "lead":     {"create_task_down", "update_task_down", "add_meeting", "add_record", "ask", "run_bot", "see_all_tasks", "add_note"},
+    "member":   {"create_task_self", "ask", "run_bot", "see_all_tasks", "add_note"},
     "labeller": set(),
 }
 

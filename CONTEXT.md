@@ -10,6 +10,7 @@ Find the row that matches what is happening. Read only the file it names.
 | Someone asks "where is / what is / who owns / what happened" | Topic page, then `INDEX.md`, then the card, then the original only if needed. The app's chat does the same (`workflows/chat/CONTEXT.md`) | An unanswered question goes to `gap-engine/gaps.md` |
 | Someone asks how we solved an earlier problem | `wiki/graph/INDEX.md`, then the library page and the source evidence in `edges.csv` (see `VAULT_REFERENCE.md`) | An unanswered question goes to `gap-engine/gaps.md` |
 | The librarian checks newly filed meetings and documents | `workflows/library/CONTEXT.md` | `wiki/proposals/`, then library pages after review |
+| Someone writes a quick note for the record (**Meetings**, then **Notes**) | No routine: people write these by hand, with a project and an approved tag | `notes/` |
 | Someone says "we decided", or a meeting records a decision | `workflows/record-decision/CONTEXT.md` | `decisions/drafts/`, then the register once confirmed |
 | Someone asks for something that may go against an earlier decision | Read active decisions on that topic first (`decisions/INDEX.md`, then the entry). Show the old decision and its reasons before going on | Nothing, or a decision that replaces the old one |
 | Someone leaves or changes project | `handoffs/README.md` | `handoffs/` |

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, meeting_folders, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
+from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, meeting_folders, people as pp, prebrief, quicknotes, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
 from .store import recording
 
 UI = core.APP / "ui"
@@ -196,6 +196,28 @@ def _folder_check(me, d, q, fid): return meeting_folders.check(me, fid)
 
 @route("DELETE", "meeting-folders/{id}")
 def _folder_remove(me, d, q, fid): return meeting_folders.remove(me, fid) or {"ok": True}
+
+
+@route("GET", "quick-notes")
+def _qn(me, d, q):
+    _not_labeller(me)
+    return {"notes": quicknotes.list_for(me), "meeting_names": quicknotes.meeting_names(me)}
+
+
+@route("POST", "quick-notes")
+def _qn_add(me, d, q): return quicknotes.add(me, d)
+
+
+@route("PATCH", "quick-notes/{id}")
+def _qn_edit(me, d, q, nid): return quicknotes.update(me, nid, d)
+
+
+@route("DELETE", "quick-notes/{id}")
+def _qn_del(me, d, q, nid): return quicknotes.delete(me, nid) or {"ok": True}
+
+
+@route("GET", "pre-brief")
+def _brief(me, d, q): return prebrief.build(me, q["key"]) if q.get("key") else {"choices": prebrief.choices(me)}
 
 
 @route("GET", "decisions")

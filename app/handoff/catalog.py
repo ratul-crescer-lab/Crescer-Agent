@@ -104,7 +104,8 @@ def graph(p, focus=None):
     def edge(a, b, kind):
         if a in nodes and b in nodes and (a, b, kind) not in seen:
             seen.add((a, b, kind)); edges.append({"s": a, "t": b, "kind": kind})
-    from . import decisions
+    from . import decisions, quicknotes
+    qns = quicknotes.list_for(p)
     decs = [d for d in decisions.list_for(p) if not str(d.get("status", "")).startswith("superseded")]
     for r in recs:                                            # a connected folder's card is drawn as a folder: where data lives
         node(r["id"], "folder" if r.get("source_id") else "record", r["title"], sub=r.get("summary", "")[:80] if r.get("source_id") else r["type"], access=r.get("access"))
@@ -114,8 +115,10 @@ def graph(p, focus=None):
         node(t["id"], "task", t["title"], sub=t["status"])
     for d in decs:
         node(d["id"], "decision", d["title"], sub=d.get("date"))
+    for n in qns:
+        node(n["id"], "note", n["title"], sub=n.get("date"))
     topics, projects = set(), set()
-    for it in recs + mts + tks:
+    for it in recs + mts + tks + qns:
         topics.update(it.get("topics", []))
         projects.add(it.get("project") or "")
     for d in decs:
@@ -134,7 +137,11 @@ def graph(p, focus=None):
         who = str(d.get("decided_by") or "")
         edge(d["id"], "person:" + (who if who in ppl else names.get(who.lower(), "")), "decided")
         for mid in re.findall(r"\bmtg-\d+", str(d.get("source") or "")): edge(mid, d["id"], "decided in")
-    for it in recs + mts + tks:
+    for n in qns:
+        for tp in n.get("topics", []): edge(n["id"], "topic:" + tp, "topic")
+        edge(n["id"], "person:" + str(n.get("author")), "wrote")
+        if n.get("meeting"): edge(n["meeting"], n["id"], "note")
+    for it in recs + mts + tks + qns:
         if it.get("project"): edge(it["id"], "project:" + it["project"], "project")
     for r in recs:
         for tp in r.get("topics", []): edge(r["id"], "topic:" + tp, "topic")
@@ -166,7 +173,7 @@ def graph(p, focus=None):
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
-GROUPS = {"tasks": "Action items", "meetings": "Meetings", "decisions": "Decisions", "knowledge": "Documents and filed answers", "wiki": "Library"}
+GROUPS = {"tasks": "Action items", "meetings": "Meetings", "decisions": "Decisions", "notes": "Notes", "knowledge": "Documents and filed answers", "wiki": "Library"}
 LINK = re.compile(r"^\[(.*)\]\([^)]*\)$")
 
 

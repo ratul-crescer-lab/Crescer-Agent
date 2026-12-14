@@ -2,12 +2,12 @@
 No AI and no index to maintain: it reads the files. Every result is checked against what the person may see before it is scored."""
 import math, re
 
-from . import catalog, core, decisions, library, people as pp, sources, tasks as tk
+from . import catalog, core, decisions, library, people as pp, quicknotes, sources, tasks as tk
 
 WORD = re.compile(r"[a-z0-9]+")
 STOP = set("a an the to of for and or in on at by with from is are was were be been it its this that these those we i you me my our your us what which who whom where when how why do does did can could should "
            "would will have has had about any all there here please show tell give find get list know need want file files folder data".split())
-ID = re.compile(rf"\[(src-\d+:[^\]\n]{{1,400}}|{library.PAGE_ID.pattern})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans)-\d{{4}}|D-\d{{3,}}|src-\d+)\b")
+ID = re.compile(rf"\[(src-\d+:[^\]\n]{{1,400}}|{library.PAGE_ID.pattern})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans|note)-\d{{4}}|D-\d{{3,}}|src-\d+)\b")
 
 
 def ids(text) -> list:
@@ -42,6 +42,8 @@ def _docs(p):
         yield d["id"], "decision", d["title"], f"{' '.join(d['tags'])} {d['project']} {d['decided_by']} decision decided", f"{d['decision']} {d['reasons']} {d['context']}", d["date"], "", f"{d['status']}. {d['decision']}"
     for d in decisions.drafts_for(p):
         yield d["id"], "draft decision", d["title"], f"{' '.join(d.get('tags', []))} {d.get('project', '')} decision draft", d["body"], d["date"], "", "not confirmed yet"
+    for n in quicknotes.list_for(p):
+        yield n["id"], "note", n["title"], f"{' '.join(n.get('topics', []))} {n.get('project', '')} {n.get('series', '')} {names.get(n.get('author'), '')} note", n["text"], n.get("date") or "", "", n["text"]
     for node, body in library.documents(p):
         yield node["id"], node["type"], node["label"], node["type"], body, "", "", ""
 
@@ -109,6 +111,11 @@ def item(p, iid):
         if iid.startswith("src-"):
             s = sources.public(sources.get_for(p, iid))
             iid = s["card"]
+        if iid.startswith("note-"):
+            n = next((n for n in quicknotes.list_for(p) if n["id"] == iid), None)
+            return n and {"id": iid, "kind": "note", "title": n["title"], "access": n["access"], "body": n["text"], "raw": n, "links": [x for x in [n.get("meeting")] if x],
+                          "facts": [["Project", n.get("project", "")], ["Tags", ", ".join(n.get("topics", []))], ["Meeting", n.get("series", "")],
+                                    ["Written by", names.get(n.get("author"), n.get("author", ""))], ["Date", n.get("date", "")]]}
         if iid.startswith("task-"):
             t = next((t for t in tk.list_for(p) if t["id"] == iid), None)
             return t and {"id": iid, "kind": "task", "title": t["title"], "access": t["access"], "raw": t, "body": t.get("description") or t.get("quote", ""),
@@ -118,7 +125,7 @@ def item(p, iid):
             m = next((m for m in catalog.meetings(p) if m["id"] == iid), None)
             return m and {"id": iid, "kind": "meeting", "title": m["title"], "access": m["access"], "body": m.get("summary", ""), "where": m.get("notes_link", ""),
                           "facts": [["Date", m.get("date") or "not stated"], ["People", ", ".join(names.get(a, a) for a in m.get("attendees", [])) or "not stated"], ["Project", m.get("project") or "none"],
-                                    ["Topics", ", ".join(m.get("topics", [])) or "none"]], "links": m.get("tasks_extracted", []) + m.get("decisions_drafted", [])}
+                                    ["Topics", ", ".join(m.get("topics", [])) or "none"]], "links": m.get("tasks_extracted", []) + m.get("decisions_drafted", []) + [n["id"] for n in quicknotes.list_for(p) if n.get("meeting") == iid]}
         if iid.startswith("D-"):
             d = next((d for d in decisions.list_for(p) if d["id"] == iid), None)
             return d and {"id": iid, "kind": "decision", "title": d["title"], "access": d["access"], "facts": [["Status", d["status"]], ["Date", d["date"]], ["Decided by", d["decided_by"]], ["Project", d["project"]], ["Tags", ", ".join(d["tags"])]],

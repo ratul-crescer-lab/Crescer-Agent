@@ -65,6 +65,10 @@ def rebuild(kind: str) -> None:
         lines = _scan(v / "knowledge" / "cards", "*.md", lambda f, b: f"| {_cells(f['id'], f.get('type'), f.get('project', ''), ', '.join(f.get('topics', [])), f.get('owner', ''), f['title'])} |",
                       lambda f: f["id"])
         _write(v / "knowledge" / "cards", "Cards", lines, "| id | type | project | topics | owner | title |\n|---|---|---|---|---|---|\n")
+    elif kind == "notes":
+        lines = _scan(v / "notes", "note-*.md", lambda f, b: f"| {_cells(f['id'], f.get('date') or '', f.get('project', ''), ', '.join(f.get('topics', [])), f.get('series', ''), f['title'])} |",
+                      lambda f: (str(f.get("date") or ""), f["id"]))
+        _write(v / "notes", "Notes", lines, "| id | date | project | topics | meeting | title |\n|---|---|---|---|---|---|\n")
     elif kind == "topics":
         _topics(v)
     else:
@@ -74,7 +78,7 @@ def rebuild(kind: str) -> None:
 def _topics(v: Path) -> None:
     """One page per approved topic: everything tagged with it, newest first. Staff level and below."""
     from . import decisions, tags
-    items = {"Cards": ("knowledge/cards", "*.md"), "Meetings": ("meetings", "mtg-*.md"), "Tasks": ("tasks", "task-*.md")}
+    items = {"Cards": ("knowledge/cards", "*.md"), "Meetings": ("meetings", "mtg-*.md"), "Tasks": ("tasks", "task-*.md"), "Notes": ("notes", "note-*.md")}
     loaded = {}
     for label, (d, pat) in items.items():
         loaded[label] = [fm for f in sorted((v / d).glob(pat)) for fm, _ in [load_md(f)] if fm.get("id") and _public(fm)]
@@ -92,7 +96,7 @@ def _topics(v: Path) -> None:
 
 
 def rebuild_all() -> None:
-    for k in ("people", "tasks", "meetings", "cards", "topics"):
+    for k in ("people", "tasks", "meetings", "cards", "notes", "topics"):
         rebuild(k)
     from . import decisions
     decisions.rebuild_index()

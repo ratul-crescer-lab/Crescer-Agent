@@ -1256,5 +1256,70 @@ class TestCatalogFirst(App):
         self.assertNotIn(r["id"], (self.root / "knowledge" / "cards" / "INDEX.md").read_text(encoding="utf-8"))
 
 
+class TestNotesAndBrief(App):
+    """Quick notes are written by hand and read by the whole team. The pre-meeting brief is for the C-suite and uses no AI."""
+    ai_on = False
+
+    def add(self, who, **kw):
+        body = {"text": "Iris kickoff moved to Thursday. Ask about the GPU quota.", "project": "iris", "topics": ["infrastructure"]} | kw
+        return self.call(who, "POST", "quick-notes", body)
+
+    def test_the_whole_team_reads_a_note_and_it_is_filed_and_findable(self):
+        from handoff import recall
+        code, n = self.add("ratul")
+        self.assertEqual(code, 200, n)
+        for who in ("geoff", "ratul", "pratyaksh"):
+            self.assertIn(n["id"], [x["id"] for x in self.ok(who, "GET", "quick-notes")["notes"]])
+        self.assertIn(n["id"], (self.root / "notes" / "INDEX.md").read_text(encoding="utf-8"))
+        self.assertIn(n["id"], (self.root / "knowledge" / "topics" / "infrastructure.md").read_text(encoding="utf-8"))
+        self.assertIn(n["id"], recall.pick("when was the Iris kickoff moved"))
+        self.assertIn(n["id"], [r["id"] for g in self.ok("ratul", "GET", "index") if g["name"] == "Notes" for r in g["rows"]])
+        self.assertEqual(self.ok("ratul", "GET", "item/" + n["id"])["kind"], "note")
+        graph = self.ok("geoff", "GET", "graph")
+        self.assertTrue({"topic:infrastructure", "project:iris"} <= {e["t"] for e in graph["edges"] if e["s"] == n["id"]})
+
+    def test_a_note_needs_a_project_and_a_known_tag(self):
+        self.assertEqual(self.add("ratul", project="")[0], 400)
+        self.assertEqual(self.add("ratul", topics=["made-up"])[0], 400)
+        self.assertEqual(self.add("ratul", topics=[], text="nothing to go on")[0], 400)
+        code, n = self.add("ratul", topics=[], text="The server disk is nearly full")            # picked from the words
+        self.assertEqual((code, n["topics"]), (200, ["infrastructure"]))
+        self.assertEqual(self.add("lab")[0], 403)
+        self.assertEqual(self.call("lab", "GET", "quick-notes")[0], 403)
+
+    def test_only_the_writer_or_the_c_suite_changes_a_note(self):
+        nid = self.add("pratyaksh")[1]["id"]
+        self.assertEqual(self.call("ratul", "PATCH", "quick-notes/" + nid, {"text": "Changed"})[0], 403)
+        self.assertEqual(self.call("ratul", "DELETE", "quick-notes/" + nid)[0], 403)
+        self.ok("pratyaksh", "PATCH", "quick-notes/" + nid, {"text": "Changed by the writer"})
+        self.assertEqual(self.ok("ratul", "GET", "item/" + nid)["body"], "Changed by the writer")
+        self.ok("geoff", "DELETE", "quick-notes/" + nid)
+        self.assertNotIn(nid, (self.root / "notes" / "INDEX.md").read_text(encoding="utf-8"))
+
+    def test_a_note_cannot_point_at_a_meeting_only_some_may_open(self):
+        from handoff.store import dump_md
+        dump_md(self.root / "meetings" / "mtg-0900.md", {"id": "mtg-0900", "title": "Board", "date": "2026-12-01", "access": "exec-only", "attendees": []}, "x")
+        self.assertEqual(self.add("geoff", meeting="mtg-0900")[0], 400)
+
+    def test_brief_is_for_the_c_suite_and_lists_what_needs_attention(self):
+        from handoff.store import dump_md
+        dump_md(self.root / "meetings" / "mtg-0901.md", {"id": "mtg-0901", "title": "Iris weekly", "series": "Iris", "project": "iris", "date": "2026-01-05",
+                "access": "staff", "attendees": ["geoff"], "tasks_extracted": []}, "Agreed the sensor plan.\n\n## Still open\n- Vendor quote")
+        late = self.ok("geoff", "POST", "tasks", {"title": "Send the Iris vendor quote", "owner": "ratul", "due": "2026-01-10", "project": "iris"})
+        note = self.add("ratul", series="Iris")[1]
+        for who in ("ratul", "pratyaksh", "lab"):
+            self.assertEqual(self.call(who, "GET", "pre-brief")[0], 403)
+        self.assertIn("meeting:Iris", [c["key"] for c in self.ok("geoff", "GET", "pre-brief")["choices"]])
+        b = self.ok("geoff", "GET", "pre-brief?key=meeting%3AIris")
+        self.assertEqual(b["last"]["id"], "mtg-0901")
+        self.assertEqual(b["last"]["still_open"], ["Vendor quote"])
+        self.assertEqual([(r["id"], r["why"]) for r in b["attention"]], [(late["id"], ["overdue"])])
+        self.assertIn(note["id"], [n["id"] for n in b["notes"]])
+        self.assertIn("1 overdue", " ".join(b["short"]))
+        for part in ("Pre-meeting brief: Iris", late["id"], "mtg-0901", note["id"]):
+            self.assertIn(part, b["text"])
+        self.assertEqual(self.call("geoff", "GET", "pre-brief?key=meeting%3ANope")[0], 404)
+
+
 if __name__ == "__main__":
     unittest.main()

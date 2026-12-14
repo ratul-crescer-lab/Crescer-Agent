@@ -1,5 +1,5 @@
 """Views over published library pages, project records and the file directory."""
-from . import catalog, core, decisions, directory, library, search, sources, tags, tasks
+from . import catalog, core, decisions, directory, library, search, sources, tags, tasks, quicknotes
 from .store import load_md
 
 PAGE_TYPES = set(library.SHELVES) | {"location"}
@@ -45,7 +45,7 @@ def _project_records(viewer, slug):
     active_decisions = [item for item in decisions.list_for(viewer) if item["status"].startswith("active")]
     open_tasks = [item for item in tasks.list_for(viewer) if item["status"] not in ("done", "dropped")]
     open_tasks.sort(key=lambda item: (item.get("due") or "9999", item["id"]))
-    return {"Action items": rows(open_tasks, "task"), "Decisions": rows(active_decisions, "decision"),
+    return {"Quick notes": rows(quicknotes.list_for(viewer), "note"), "Action items": rows(open_tasks, "task"), "Decisions": rows(active_decisions, "decision"),
             "Meetings": rows(meetings, "meeting")}
 
 

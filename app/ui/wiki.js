@@ -1,6 +1,7 @@
 // The published library. Search and project pages work before any librarian proposals are published.
 import {S, api, day, empty, enc, h, icon, md, run} from "./lib.js";
 import {head} from "./data.js";
+import {addNote, noteList} from "./work.js";
 
 const SHELVES = [
   ["project", "Projects"], ["problem", "Problems"], ["method", "Methods"],
@@ -8,7 +9,7 @@ const SHELVES = [
 ];
 const LABEL = {project: "Project", problem: "Problem", method: "Method", tool: "Tool", client: "Client",
   location: "Folder", task: "Action item", card: "Document", record: "Document", meeting: "Meeting",
-  decision: "Decision", person: "Person"};
+  decision: "Decision", note: "Note", person: "Person"};
 const pageKinds = new Set(SHELVES.map(([kind]) => kind));
 const open = entry => pageKinds.has(entry.kind) ? S.go("wiki", entry.id) : S.openItem(entry.id);
 const link = entry => entry.kind === "person" ? h("span", {}, entry.title)
@@ -91,14 +92,16 @@ export async function wikiView(arg) {
   const shelf = arg.startsWith("shelf:") ? SHELVES.find(([kind]) => `shelf:${kind}` === arg) : null;
   const search = h("input", {type: "search", placeholder: "Search pages, decisions, meetings and action items", "aria-label": "Search Wiki"});
   const navButton = (id, name, count) => h("button.wiki-nav-item", {
-    "aria-current": id === (shelf?.[0] || ["index", "gaps", "log"].includes(arg) ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
+    "aria-current": id === (shelf?.[0] || ["index", "notes", "gaps", "log"].includes(arg) ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
     onclick: () => S.go("wiki", id),
   }, h("span", {}, name), Number.isInteger(count) && h("span.small.mute", {}, count));
   const nav = h("nav.wiki-nav", {"aria-label": "Wiki shelves"}, navButton("", "Overview"),
     SHELVES.map(([kind, name]) => navButton(`shelf:${kind}`, name, pages.filter(page => page.kind === kind).length)),
-    navButton("index", "Index"), navButton("gaps", "Gaps"), navButton("log", "Log"));
+    navButton("index", "Index"), navButton("notes", "Notes"), navButton("gaps", "Gaps"), navButton("log", "Log"));
   const shelfPages = shelf && pages.filter(page => page.kind === shelf[0]);
   const content = arg === "index" ? indexView(await api("GET", "index"))
+    : arg === "notes" ? h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "Notes"), S.me.can.includes("add_note") && h("button.btn", {onclick: run(addNote)}, "Add a note")),
+      h("p.mute", {}, "Quick notes the team wrote for the record."), noteList((await api("GET", "quick-notes")).notes))
     : arg === "gaps" ? gapsView(await api("GET", "gaps"))
     : arg === "log" ? logView(await api("GET", "log"))
     : selected ? article(await api("GET", "wiki/" + enc(selected.id)))

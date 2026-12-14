@@ -1,5 +1,5 @@
 // Board, meetings and decisions.
-import {S, h, icon, api, toast, run, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md} from "./lib.js";
+import {S, h, icon, api, toast, run, copy, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md} from "./lib.js";
 import {head} from "./data.js";
 import {pasteNote} from "./chat.js";
 
@@ -88,7 +88,74 @@ export const links = it => it.links?.length > 0 && h("div", {}, h("h3", {style: 
 const history = it => it.history?.length > 0 && h("details", {}, h("summary", {}, "History"), h(".list.small", {}, it.history.slice().reverse().map(x => h("div", {}, h("span.mute", {}, x.date), h("span.grow", {}, x.note || `${NAMES[x.from] || "New"} to ${NAMES[x.to] || x.to}`)))));
 
 // ---- meetings ----
-export async function meetingsView() {
+const meetingTabs = at => h(".tabs", {role: "tablist"}, [["", "Meetings"], ["notes", "Notes"], ...(can("brief") ? [["brief", "Pre-meeting brief"]] : [])]
+  .map(([id, name]) => h("button" + (id === at ? ".on" : ""), {role: "tab", "aria-selected": String(id === at), onclick: () => S.go("meetings", id)}, name)));
+
+// Quick notes: written by hand for the record, read by the whole team. The wiki's Notes shelf uses the same form and list.
+export function noteForm(note, names, meetings) {
+  const title = h("input", {value: note?.title || "", placeholder: "Left empty, the first line is used", maxlength: "90"}), text = h("textarea", {value: note?.text || "", style: "min-height:130px", maxlength: "5000"});
+  const proj = pick([["", "Choose a project"], ...S.me.projects], note?.project || ""), tags = topicPick(note?.topics || []);
+  const about = pick([["", "No particular meeting"], ...names.map(n => ["s:" + n, n + " (meeting)"]), ...meetings.filter(m => ["all", "staff"].includes(m.access)).slice(0, 40).map(m => ["m:" + m.id, `${m.title}, ${day(m.date) || "no date"}`])], note?.meeting ? "m:" + note.meeting : note?.series ? "s:" + note.series : "");
+  const d = dialog(note ? "Change this note" : "Add a note", h("p.mute", {}, "For the record. Everyone on the team can read it."), field("Note", text), field("Title", title),
+    h(".row", {style: "align-items:end"}, h(".grow", {}, field("Project", proj)), h(".grow", {}, field("About which meeting", about))),
+    h("div", {}, h("b.small", {}, "Topic tags"), tags, h("small.mute", {}, "Choose up to three. With none chosen, they are picked from the words in the note.")),
+    h(".row", {}, h("button.btn.go", {onclick: run(async () => {
+      const k = about.value.slice(0, 1), v = about.value.slice(2);
+      await api(note ? "PATCH" : "POST", note ? "quick-notes/" + note.id : "quick-notes", {title: title.value, text: text.value, project: proj.value, topics: tags.values(), meeting: k === "m" ? v : "", series: k === "s" ? v : ""});
+      d.close(); toast("Saved"); S.refresh();
+    })}, "Save"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
+}
+
+export async function addNote() {
+  const [{meeting_names}, meetings] = await Promise.all([api("GET", "quick-notes"), api("GET", "meetings")]);
+  noteForm(null, meeting_names, meetings);
+}
+
+export function noteList(notes) {
+  const q = h("input", {placeholder: "Filter by words, tag or person", "aria-label": "Filter notes"}), proj = pick([["", "All projects"], ...S.me.projects], "", {"aria-label": "Project", style: "width:auto"}), out = h("div");
+  const draw = () => {
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = notes.filter(n => (!proj.value || n.project === proj.value) && w.every(x => [n.title, n.text, n.series, ...n.topics, person(n.author)].join(" ").toLowerCase().includes(x)));
+    out.replaceChildren(...hit.slice(0, 200).map(n => h("button.item", {onclick: () => S.openItem(n.id)}, h("div", {}, h(".row", {}, h("b", {}, n.title), n.series && h("span.pill.act", {}, n.series)),
+      h("p", {}, n.text.length > 180 ? n.text.slice(0, 177) + "..." : n.text), h("p.small", {}, `${person(n.author)}, ${day(n.date)}`)),
+      h(".row", {}, h("span.pill", {}, n.project), n.topics.map(t => h("span.pill", {}, t))))));
+    if (!hit.length) out.replaceChildren(empty(notes.length ? "No note matches that." : "No notes yet. Add one to keep something on record."));
+  };
+  q.oninput = proj.onchange = draw; draw();
+  return h("div", {}, notes.length > 0 && h(".row", {style: "margin-bottom:8px"}, h(".grow", {}, q), proj), out);
+}
+
+async function notesTab() {
+  const {notes} = await api("GET", "quick-notes");
+  return h(".page", {}, head("Meetings", "Quick notes for the record. Written by hand, read by the whole team, filed by project and tag.",
+    can("add_note") && h("button.btn.go", {onclick: run(addNote)}, "Add a note")), meetingTabs("notes"), noteList(notes));
+}
+
+// The short version the C-suite reads before a meeting. Every line is a filed item that can be opened.
+let briefFor = "";
+async function briefTab() {
+  const {choices} = await api("GET", "pre-brief"), out = h("div");
+  const which = pick([["", "Choose a meeting or project"], ...choices.map(c => [c.key, `${c.name} (${c.kind.toLowerCase()})`])], choices.some(c => c.key === briefFor) ? briefFor : "", {"aria-label": "Meeting or project", style: "width:auto"});
+  const rows = (title, items) => items.length > 0 && h("section", {}, h("h3", {}, title), h("div", {}, items.map(r => h(r.id.startsWith("G-") ? ".item" : "button.item", r.id.startsWith("G-") ? {} : {onclick: () => S.openItem(r.id)},
+    h("div", {}, h("b", {}, r.title), r.note && h("p.small", {}, r.note)), h(".row", {}, (r.why || []).map(w => h("span.pill" + (w === "no owner" ? ".warn" : ".bad"), {}, w)), h("span.small.mute.mono", {}, r.id))))));
+  const draw = run(async () => {
+    briefFor = which.value;
+    if (!briefFor) return out.replaceChildren(empty(choices.length ? "Choose what the meeting is about." : "Nothing to brief on yet. File a meeting note, a task or a quick note first."));
+    const b = await api("GET", "pre-brief?key=" + encodeURIComponent(briefFor));
+    out.replaceChildren(h(".stack", {},
+      h(".row", {}, h("h2.grow", {}, b.name), h("button.btn", {onclick: () => copy(b.text)}, "Copy the brief")),
+      h("section", {}, h("h3", {}, "In short"), h("p", {}, b.short.join(" "))),
+      rows("Needs attention", b.attention), rows("Other open action items", b.open), b.more_open > 0 && h("p.small.mute", {}, `${b.more_open} more on the board.`),
+      b.last && h("section", {}, h("h3", {}, "Last meeting"), h("button.item", {onclick: () => S.openItem(b.last.id)}, h("div", {}, h("b", {}, b.last.title), h("p.small", {}, day(b.last.date) || "No date")), h("span.small.mute.mono", {}, b.last.id)),
+        b.last.summary && h("p", {}, b.last.summary), b.last.still_open.length > 0 && h("ul", {}, b.last.still_open.map(x => h("li", {}, x)))),
+      rows("Waiting to be confirmed", b.drafts), rows("Decisions in force", b.decisions), rows("Quick notes", b.notes), rows("Not yet filed (gaps)", b.gaps)));
+  });
+  which.onchange = draw; draw();
+  return h(".page", {}, head("Meetings", "A one-screen summary made from what is filed right now. No AI writes it."), meetingTabs("brief"), h(".row", {}, which), out);
+}
+
+export async function meetingsView(tab = "") {
+  if (tab === "notes") return notesTab();
+  if (tab === "brief" && can("brief")) return briefTab();
   const all = await api("GET", "meetings"), q = h("input", {placeholder: "Filter by title, person or project", "aria-label": "Filter"}), out = h("div");
   const draw = () => {
     const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = all.filter(m => { const s = [m.series, m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
@@ -98,7 +165,7 @@ export async function meetingsView() {
   };
   q.oninput = draw; draw();
   const mf = await api("GET", "meeting-folders").catch(() => null);
-  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste a note"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), mf && meetingFolders(mf), all.length > 6 && q, out);
+  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste meeting notes"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), meetingTabs(""), mf && meetingFolders(mf), all.length > 6 && q, out);
 }
 
 // One Drive folder per meeting, set up by the C-suite after Google Drive is connected. Notes in it are filed under that meeting's name.

@@ -115,7 +115,7 @@ export const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 export const empty = (text, ...kids) => h(".stack.tight", {style: "padding:26px 0;justify-items:start"}, h("p.mute", {}, text), ...kids);
 
 // ---- text with light formatting: paragraphs, lists, bold, code, tables, links, and [ids] that open the item ----
-const TOKEN = /\[(src-\d+:[^\]\n]{1,400}|(?:problem|method|tool|client|project):[a-z0-9]+(?:-[a-z0-9]+)*|(?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans)-\d{4}|D-\d{3,}|src-\d+)\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans)-\d{4}|D-\d{3,})\b|\*\*(.+?)\*\*|`([^`\n]+)`|(https?:\/\/[^\s)<>\]]+)/g;
+const TOKEN = /\[(src-\d+:[^\]\n]{1,400}|(?:problem|method|tool|client|project):[a-z0-9]+(?:-[a-z0-9]+)*|(?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans|note)-\d{4}|D-\d{3,}|src-\d+)\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans|note)-\d{4}|D-\d{3,})\b|\*\*(.+?)\*\*|`([^`\n]+)`|(https?:\/\/[^\s)<>\]]+)/g;
 export function inline(text) {
   const out = []; let at = 0;
   for (const m of text.matchAll(TOKEN)) {

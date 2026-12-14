@@ -29,7 +29,7 @@ What you must not do
 
 ## What chat does with a message
 0. Two kinds of message are handled without any AI, the same way every time: "add to action items: ..." (a task, filed by the approved tags) and "where are the ... files?" (the directory of connected folders).
-1. **Reads the wiki's index first**, the way `CONTEXT.md` says for "where is / what is" questions: the topic pages in `knowledge/topics/` and the `INDEX.md` files (cards, meetings, tasks, decisions, `wiki/graph/`). These are the same for everyone, because they describe the information, not the person asking.
+1. **Reads the wiki's index first**, the way `CONTEXT.md` says for "where is / what is" questions: the topic pages in `knowledge/topics/` and the `INDEX.md` files (cards, meetings, tasks, notes, decisions, `wiki/graph/`). These are the same for everyone, because they describe the information, not the person asking.
 2. **Opens only the items the index points to** (at most 8), and the items they link to, one step out (a meeting's tasks and decisions, a task's meeting). The original file is read only when an item says too little.
 3. **Reads the decisions already made** on the topic, and **the open gaps** in `gap-engine/gaps.md` that match the question.
 4. **Full search of every file is the fallback**, used only when the index points nowhere.

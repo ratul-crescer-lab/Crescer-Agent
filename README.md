@@ -92,7 +92,7 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 | **Chat** (home) | Ask, drop files, or say what to do. Shows what it looked at, links its sources, offers Undo. Bigger actions wait for you to press Confirm |
 | **Action items** | Every task by status, filterable by project, topic and owner. Drag to move, press to open |
 | **Needs you** | Everything waiting for you: decisions to confirm, action items to sort, library links to review, tags to approve |
-| **Meetings** | Every note read, with its action items and decisions. Paste a note here |
+| **Meetings** | Three tabs. **Meetings**: every note read, with its action items and decisions; paste meeting notes here. **Notes**: quick notes written by hand. **Pre-meeting brief** (C-suite): the short version to read before a meeting |
 | **Wiki** | Project pages (open action items, decisions, meetings), published library pages with citations, and the directory of connected folders |
 | **Index**, **Gaps** and **Log** (in Wiki) | Index: the wiki's index, one line per filed item, the same for everyone (chat reads this first). Gaps: questions nothing filed answers yet. Log: what happened, newest first, showing only what your level allows |
 | **Map** (from Wiki) | How meetings, action items, decisions, documents, projects, topics, people and connected folders link. Press a topic, project or person to focus on it |
@@ -203,6 +203,14 @@ After Google Drive is connected, a C-suite member opens **Meetings** and presses
 
 Meeting notes in that folder (and its subfolders) are filed under that name, and under the project of the same name. They are not read a second time by the account-wide reader, so meetings do not mix. Only real meeting notes are taken; other files are counted and left alone. Removing the folder keeps what was already filed.
 
+### Quick notes
+
+Under **Meetings**, then **Notes** (also in **Wiki**, then **Notes**), anyone from team member up can write something down for the record. Each note has a project and one to three approved tags, and can name the meeting it is about. The whole team can read it; its writer or the C-suite can change or delete it. Notes show up in the wiki index, search, chat, topic and project pages and the Map. Nothing is added automatically, and a note does not create action items.
+
+### Pre-meeting brief
+
+For the C-suite. Pick a meeting or a project and get one screen: the short version, action items that need attention (overdue, blocked, no owner), the rest still open, what came out of the last meeting, decisions in force or waiting, quick notes and open gaps. Every line is a filed item you can open, and **Copy the brief** gives it as plain text. No AI writes it.
+
 ## Connecting an AI
 
 The agent works without any AI: it searches, lists, adds action items, files documents and reads meeting notes by fixed rules. An AI adds written answers.
@@ -230,6 +238,7 @@ The agent works without any AI: it searches, lists, adds action items, files doc
 | `bots/` | One folder per bot: `BOT.md` (what it does, edit freely), `runs.md`, `memory.md` |
 | `knowledge/` | Approved tags, locations, one card per file or folder, one page per topic |
 | `tasks/`, `meetings/`, `decisions/`, `people/` | The records, one readable file each |
+| `notes/` | Quick notes written by hand |
 | `inbox/` | Where dropped files and notes land |
 | `skills/` | How to do a kind of job (draw a diagram, write a report) |
 | `handoffs/`, `gap-engine/`, `automation/` | Hand-over notes, the gap list (what is not filed yet), bot design |
@@ -246,7 +255,7 @@ cd app
 python -I -m unittest discover -s tests
 ```
 
-87 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, `log.md`, chat reading the index first, the gap list, and filing answers.
+93 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, `log.md`, chat reading the index first, the gap list, filing answers, meeting folders, quick notes and the pre-meeting brief.
 
 ---
 

@@ -15,6 +15,7 @@ Handoff-Agent/
 ├── workflows/              what to do, step by step (chat, meeting-to-board, ingest, record-decision)
 ├── knowledge/              cards/ topics/ tags.md locations.md unfiled.md proposals.md
 ├── meetings/  tasks/  people/  handoffs/     one file per item, each with a generated INDEX.md
+├── notes/                  quick notes written by hand, read by the whole team, with INDEX.md
 ├── decisions/              registers per project, restricted.md, drafts/, INDEX.md
 ├── bots/                   one folder per bot: BOT.md, memory.md, runs.md, output/
 ├── gap-engine/gaps.md      the gap list: questions nothing filed answers (chat adds them; close by hand)
@@ -78,6 +79,15 @@ id, title, date, attendees: [<person id> or name as written], notes_link: inbox/
 project, topics, tasks_extracted: [task ids], decisions_drafted: [dr ids], ingested, access, access_reason
 ```
 Body: summary, then Achieved, Still open, Outside parties named (when the model is on). Never the transcript.
+
+### Quick note  (`notes/note-NNNN.md`)
+```yaml
+id, title, project, topics: [one to three approved tags], meeting: <mtg id or empty>, series: <meeting name or empty>,
+date, author: <person id>, access: staff
+```
+Body: the note as written. Added in the app by a member or above; changed or deleted by its author or the C-suite. Always staff level, so it cannot point at a meeting above that level.
+
+The pre-meeting brief (C-suite) is not stored: it is put together from the filed items each time it is opened, with no AI.
 
 ### Person  (`people/<id>.md`)
 `id, name, tier (c-suite | lead | member | labeller), title, email, projects, active, aliases, added_by, added`. Login key hashes are not stored here.

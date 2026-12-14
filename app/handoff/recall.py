@@ -12,7 +12,7 @@ from . import core, library, search, tags
 
 # WHY: these are the files an outside agent reads first too (CONTEXT.md, "where is / what is" row), so the app and Claude Code agree
 CATALOG = ("knowledge/cards/INDEX.md", "knowledge/cards/INDEX-archive.md", "meetings/INDEX.md", "meetings/INDEX-archive.md",
-           "tasks/INDEX.md", "tasks/INDEX-archive.md", "decisions/INDEX.md", "wiki/graph/INDEX.md")
+           "tasks/INDEX.md", "tasks/INDEX-archive.md", "notes/INDEX.md", "notes/INDEX-archive.md", "decisions/INDEX.md", "wiki/graph/INDEX.md")
 ROW = re.compile(r"^\|\s*`?([^|`\s]+)`?\s*\|(.*)\|\s*$")
 TOPIC_LINE = re.compile(r"^- `([^`]+)`")
 OPEN, LINKED, BODY, ORIGINAL = 8, 8, 1500, 1500

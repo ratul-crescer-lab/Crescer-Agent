@@ -32,7 +32,7 @@ def root() -> Path:
     return (APP / r).resolve() if not Path(r).is_absolute() else Path(r).resolve()
 
 
-FOLDERS = ("meetings", "tasks", "knowledge/cards", "knowledge/topics", "bots", "people", "inbox", "decisions/drafts", "handoffs")
+FOLDERS = ("meetings", "tasks", "knowledge/cards", "knowledge/topics", "bots", "people", "inbox", "notes", "decisions/drafts", "handoffs")
 
 
 def vault() -> Path:
@@ -131,8 +131,9 @@ def audit(who: str, action: str, detail: str = "") -> None:
 LOGGED = {"decision.confirm": "decision", "decision.replace": "decision", "library.review": "library", "undo": "undo", "tag.approve": "setup",
           "source.add": "setup", "source.remove": "setup", "source.paired": "setup", "drive.connect": "setup", "drive.disconnect": "setup",
           "engine.connect": "setup", "engine.disconnect": "setup", "agent.connect": "setup", "agent.disconnect": "setup",
-          "channel.connect": "setup", "channel.disconnect": "setup"}
-ID = re.compile(r"\b(?:task-\d+|mtg-\d+|dr-\d+|D-\d+|src-\d+|lib-[0-9a-f]{6})")
+          "channel.connect": "setup", "channel.disconnect": "setup",
+          "note.add": "note", "note.change": "note", "note.delete": "note"}
+ID = re.compile(r"\b(?:task-\d+|mtg-\d+|dr-\d+|D-\d+|src-\d+|note-\d+|lib-[0-9a-f]{6})")
 LOG_HEAD = "# Log\n<!-- ## [YYYY-MM-DD] <type> | <description> | <author> -->\n"
 
 
