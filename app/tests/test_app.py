@@ -121,7 +121,7 @@ class TestChat(App):
         self.assertIn("step", [e["type"] for e in ev])
         sent = FakeAI.seen[-2]["messages"]
         self.assertIn("Never invent", sent[0]["content"])                              # the rules come from workflows/chat/CONTEXT.md
-        self.assertIn("Possibly related", sent[-1]["content"])                         # it is given related items even if it never asks
+        self.assertIn("From the wiki: the index pointed to these", sent[-1]["content"])  # it is given what the index points to even if it never asks
         self.assertEqual(self.ok("geoff", "GET", f"chats/{cid}")["messages"][-1]["text"], m["text"])
 
     def test_stop_works_while_the_model_is_still_thinking(self):
@@ -1119,6 +1119,88 @@ class TestMapAndLog(App):
         self.assertIn(f"] setup | source.add {s['id']} | geoff", log)
         self.assertRegex(log, r"\] decision \| decision\.confirm dr-\d+ D-\d+ \| geoff")
         self.assertNotIn("graphify", (APP / "ui" / "knowledge.js").read_text(encoding="utf-8").lower())
+
+
+class TestIndexAndLog(App):
+    ai_on = False
+
+    def test_index_is_the_same_for_everyone_and_log_is_filtered(self):
+        t = self.ok("geoff", "POST", "tasks", {"title": "Secret board matter", "owner": "geoff", "access": "exec-only"})
+        self.say("geoff", "add to action items: open quay check")
+        self.core.log("task", "task.add " + t["id"] + " (from chat)", "geoff")
+        rows = lambda who: [(g["name"], r["id"], r["title"]) for g in self.ok(who, "GET", "index") for r in g["rows"]]
+        self.assertEqual(rows("geoff"), rows("ratul"))                                    # information-centric: one index, built in the wiki
+        self.assertNotIn(t["id"], {r[1] for r in rows("geoff")})                          # restricted items are never in it
+        self.assertTrue(any(r[2] == "Open quay check" for r in rows("ratul")))
+        boss, member = self.ok("geoff", "GET", "log"), self.ok("ratul", "GET", "log")
+        self.assertTrue(any(t["id"] in x["what"] and x["items"][0]["title"] == "Secret board matter" for x in boss))
+        self.assertFalse(any(t["id"] in x["what"] for x in member))                        # not even the number
+        for path in ("log", "index", "gaps"):
+            self.assertEqual(self.call("lab", "GET", path)[0], 403)
+
+
+class TestCatalogFirst(App):
+    """Chat reads the wiki's index first, like the Work Engine, then the items it points to and their links. Full search only as a fallback."""
+
+    def test_same_question_same_items_for_everyone(self):
+        from handoff import recall
+        q = "What about the ground classification baseline?"
+        picked = recall.pick(q)
+        self.assertIn("task-0005", picked)
+        sent = {}
+        for who in ("ratul", "pratyaksh"):
+            self.say(who, q, ["ok"])
+            body = FakeAI.seen[-1]["messages"][-1]["content"]
+            sent[who] = body[body.index("From the wiki"):]
+        self.assertEqual(sent["ratul"], sent["pratyaksh"])                               # a member and a lead are given the same wiki pages
+        self.assertIn("Linked to those (one step out)", sent["ratul"])
+        self.assertNotIn("found by searching every file", sent["ratul"])
+
+    def test_full_search_only_when_the_index_points_nowhere(self):
+        self.say("geoff", "berth seven dredging", ["ok"])
+        body = FakeAI.seen[-1]["messages"][-1]["content"]
+        self.assertNotIn("From the wiki", body)
+        _, m, _ = self.say("geoff", "q4 compensation salary bands", ["ok"])
+        self.assertTrue(any("searched every file" in s["say"] for s in m["steps"]) or "Q4 compensation" in json.dumps(FakeAI.seen[-1]))
+
+    def test_gap_engine_records_reads_and_does_not_repeat(self):
+        q = "Who calibrated the tide gauge at harbour north?"
+        _, m, _ = self.say("ratul", q, ["I could not find that."])
+        gap = next(s["say"] for s in m["steps"] if "gap list" in s["say"])
+        self.assertIn("Added to the gap list as G-", gap)
+        text = (self.root / "gap-engine" / "gaps.md").read_text(encoding="utf-8")
+        self.assertIn("| open |", text); self.assertIn("tide gauge at harbour north", text)
+        _, m, _ = self.say("pratyaksh", "tide gauge calibration at harbour north", ["I could not find that."])
+        self.assertIn("Known gaps on this", FakeAI.seen[-1]["messages"][-1]["content"])
+        self.assertFalse(any("Added to the gap list" in s["say"] for s in m["steps"]))  # a lead's question is never written to the shared file
+        self.say("ratul", "who calibrated the harbour north tide gauge", ["I could not find that."])
+        self.assertEqual(text.count("harbour north") , (self.root / "gap-engine" / "gaps.md").read_text(encoding="utf-8").count("harbour north"))
+        self.assertTrue(any("tide gauge" in g["what"] for g in self.ok("ratul", "GET", "gaps")))
+
+    def test_file_an_answer_into_the_wiki_and_undo(self):
+        cid, m, _ = self.say("geoff", "What about the ground classification baseline?", ["The baseline run is done [task-0005]."])
+        self.assertTrue(m["fileable"])
+        n = len(self.ok("geoff", "GET", f"chats/{cid}")["messages"]) - 1
+        r = self.ok("geoff", "POST", f"chats/{cid}/file/{n}", {})
+        self.assertTrue(r["id"].startswith("ans-")); self.assertEqual(r["access"], "staff")
+        index = (self.root / "knowledge" / "cards" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn(r["id"], index)
+        self.assertEqual(self.call("geoff", "POST", f"chats/{cid}/file/{n}", {})[0], 400)  # once only
+        from handoff import recall
+        self.assertIn(r["id"], recall.pick("ground classification baseline", limit=20))  # the next question finds it in the index
+        _, m2, _ = self.say("ratul", "What about the ground classification baseline?", ["ok"])
+        self.assertFalse(m2.get("fileable"))                                               # members cannot file into the wiki
+        self.ok("geoff", "POST", f"chats/{cid}/undo/{r['undo']}", {})
+        self.assertNotIn(r["id"], (self.root / "knowledge" / "cards" / "INDEX.md").read_text(encoding="utf-8"))
+        self.assertNotIn("filed", self.ok("geoff", "GET", f"chats/{cid}")["messages"][n])
+
+    def test_filed_answer_keeps_the_level_of_what_it_cites(self):
+        t = self.ok("geoff", "POST", "tasks", {"title": "Board pay review", "owner": "geoff", "access": "exec-only"})
+        cid, m, _ = self.say("geoff", "board pay review status", [f"It is open [{t['id']}]."])
+        n = len(self.ok("geoff", "GET", f"chats/{cid}")["messages"]) - 1
+        r = self.ok("geoff", "POST", f"chats/{cid}/file/{n}", {})
+        self.assertEqual(r["access"], "exec-only")
+        self.assertNotIn(r["id"], (self.root / "knowledge" / "cards" / "INDEX.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

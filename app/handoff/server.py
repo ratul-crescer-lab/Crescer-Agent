@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, indexes, ingest, mcp, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
+from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
 from .store import recording
 
 UI = core.APP / "ui"
@@ -62,6 +62,29 @@ def _wiki(me, d, q): return wiki.index(me, q.get("q", "")[:300])
 def _wiki_page(me, d, q, iid): return wiki.page(me, iid)
 
 
+def _not_labeller(me):
+    if me["tier"] == "labeller":
+        raise PermissionError("the index, log and gaps are for members and above")
+
+
+@route("GET", "index")
+def _index(me, d, q):
+    _not_labeller(me)
+    return catalog.index()
+
+
+@route("GET", "gaps")
+def _gaps(me, d, q):
+    _not_labeller(me)
+    return list(reversed(gaps.all_gaps()))
+
+
+@route("GET", "log")
+def _log(me, d, q):
+    _not_labeller(me)
+    return catalog.history(me)
+
+
 # ---- chat ----
 @route("GET", "chats")
 def _chats(me, d, q): return chat.list_for(me)
@@ -89,6 +112,13 @@ def _chat_stop(me, d, q, cid): return chat.stop(me, cid) or {"ok": True}
 
 @route("POST", "chats/{id}/cards/{card}")
 def _chat_card(me, d, q, cid, card): return chat.decide(me, cid, card, bool(d.get("yes")))
+
+
+@route("POST", "chats/{id}/file/{index}")
+def _chat_file(me, d, q, cid, index):
+    if not index.isdigit():
+        raise KeyError("message")
+    return chat.file_answer(me, cid, int(index))
 
 
 @route("POST", "chats/{id}/undo/{uid}")

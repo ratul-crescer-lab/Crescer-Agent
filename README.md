@@ -51,7 +51,9 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 | `what are my tasks?` / `what is overdue?` / `which tasks have no owner?` | Lists from the board |
 | `where are the S7K files?` / `where is the XTF data?` | Folders that hold them, from the file lists of connected folders. No AI involved, so no guessing |
 | `what was decided about the boresight?` | Confirmed decisions, with date, who decided and why |
-| `what do we know about the harbour survey?` | A search across meetings, tasks, decisions, documents and folders |
+| `what do we know about the harbour survey?` | Reads the wiki's index first, opens the items it points to and their links, and the decisions and known gaps on it. Every file is searched only if the index points nowhere |
+| Nothing filed answers it | The question is added to the **gap list** (`gap-engine/gaps.md`), once. Questions from leads and the C-suite are not written there |
+| **File this answer in the wiki** (button under an AI answer, leads and C-suite) | The answer becomes a card (`ans-` id) with the question and the ids it cites, at the level of the most restricted one. The next question finds it. Undo takes it out |
 | `@` then a name | Points the agent at one specific item |
 
 ### Adding knowledge
@@ -80,6 +82,7 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 | **Needs you** | Everything waiting for you: decisions to confirm, action items to sort, library links to review, tags to approve |
 | **Meetings** | Every note read, with its action items and decisions. Paste a note here |
 | **Wiki** | Project pages (open action items, decisions, meetings), published library pages with citations, and the directory of connected folders |
+| **Index**, **Gaps** and **Log** (in Wiki) | Index: the wiki's index, one line per filed item, the same for everyone (chat reads this first). Gaps: questions nothing filed answers yet. Log: what happened, newest first, showing only what your level allows |
 | **Map** (from Wiki) | How meetings, action items, decisions, documents, projects, topics, people and connected folders link. Press a topic, project or person to focus on it |
 | **Bots** | Helpers that run on a timer, such as the meeting-notes bot. Each one is a `bots/<id>/BOT.md` file you can edit |
 | **Add data** | Drop files or a folder, browse a server folder, connect another server, or Google Drive |
@@ -94,7 +97,8 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 2. **The meeting-notes bot reads it**: the "Next steps" become action items for each named owner, and decisions become drafts. No AI is needed for this; an AI helps with messy notes when one is connected.
 3. **People check**: unclear owners or topics wait in **Needs you**. The person who made a decision confirms it, and only then does it enter the register.
 4. **The librarian suggests links** between wiki pages (problem → method → tool), each with a quotation from its source. A lead approves or dismisses each one. It can be switched off.
-5. **Anyone asks**: chat answers from the folder, cites the item, and checks every cited id exists and is visible to the asker.
+5. **Anyone asks**: chat reads the wiki's index first (topic pages and `INDEX.md` files), opens only the items it points to and their links, and checks the decisions and the gap list. It cites each item and checks every cited id exists and is visible to the asker. Full search of every file is the fallback.
+6. **It does not forget**: an answer worth keeping is filed back into the wiki, and a question nothing answers goes on the gap list. Both are plain files.
 
 **The meeting-notes bot is the switch for notes.** While it is off, notes found in Drive or connected folders wait in `inbox/` unread. When it is switched on again, they are read at once and filed at the level of the folder they came from. A note a person uploads or pastes is always read straight away.
 
@@ -129,8 +133,9 @@ A folder that overlaps the agent's own folders cannot be connected, so the agent
 
 Kept the same way as the team's own work notes:
 
-- **`log.md`**: one line per change, `## [YYYY-MM-DD] type | what | who`. For example `## [2026-12-14] task | task.add task-0013 (from chat) | ratul`. Types: `ingest`, `task`, `decision`, `library`, `undo`, `setup`. It records ids only, never titles, because anyone who can open the folder can read it.
-- **`INDEX.md`** in each folder: one line per item, rebuilt whenever an item changes. Read the index instead of the folder.
+- **`log.md`**: one line per change, `## [YYYY-MM-DD] type | what | who`. For example `## [2026-12-14] task | task.add task-0013 (from chat) | ratul`. Types: `ingest`, `task`, `decision`, `library`, `gap`, `undo`, `setup`. It records ids only, never titles, because anyone who can open the folder can read it.
+- **`INDEX.md`** in each folder: one line per item, rebuilt whenever an item changes. Read the index instead of the folder. Chat does exactly that. Items above staff level are never listed, so the index is the same for everyone.
+- **`gap-engine/gaps.md`**: the gap list. One line per question nothing filed answers: `- G-0001 | open | date | chat | owner: ... | what`. Close one by changing `open` to `closed`.
 - **Topic pages** in `knowledge/topics/`: everything tagged with a topic, newest first.
 - **`wiki/graph/`**: the library's links as tables, rebuilt after every publish or Undo.
 - **`audit.log`** (in the app's private data folder): every change and download, with detail.
@@ -209,7 +214,7 @@ The agent works without any AI: it searches, lists, adds action items, files doc
 | `tasks/`, `meetings/`, `decisions/`, `people/` | The records, one readable file each |
 | `inbox/` | Where dropped files and notes land |
 | `skills/` | How to do a kind of job (draw a diagram, write a report) |
-| `handoffs/`, `gap-engine/`, `automation/` | Hand-over notes, open questions, bot design |
+| `handoffs/`, `gap-engine/`, `automation/` | Hand-over notes, the gap list (what is not filed yet), bot design |
 | `app/` | The program. See [`app/README.md`](app/README.md) for the code map |
 
 Hand edits are safe: when the app saves a file, it keeps your frontmatter lines and extra `BOT.md` sections exactly as you typed them, and rewrites only what changed.
@@ -223,7 +228,7 @@ cd app
 python -I -m unittest discover -s tests
 ```
 
-81 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, and `log.md`.
+87 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, `log.md`, chat reading the index first, the gap list, and filing answers.
 
 ---
 

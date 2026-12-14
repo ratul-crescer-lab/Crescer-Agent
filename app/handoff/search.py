@@ -7,7 +7,7 @@ from . import catalog, core, decisions, library, people as pp, sources, tasks as
 WORD = re.compile(r"[a-z0-9]+")
 STOP = set("a an the to of for and or in on at by with from is are was were be been it its this that these those we i you me my our your us what which who whom where when how why do does did can could should "
            "would will have has had about any all there here please show tell give find get list know need want file files folder data".split())
-ID = re.compile(rf"\[(src-\d+:[^\]\n]{{1,400}}|{library.PAGE_ID.pattern})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth)-\d{{4}}|D-\d{{3,}}|src-\d+)\b")
+ID = re.compile(rf"\[(src-\d+:[^\]\n]{{1,400}}|{library.PAGE_ID.pattern})\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans)-\d{{4}}|D-\d{{3,}}|src-\d+)\b")
 
 
 def ids(text) -> list:

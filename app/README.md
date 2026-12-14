@@ -31,6 +31,7 @@ On a server: `./run.sh start | stop | status | test`. `./run.sh install-service`
 | Meetings | Every note read, with its tasks and decisions. Paste a note here |
 | Decisions | Drafts to check and confirm, and the register |
 | Wiki | Projects, published library pages, links, backlinks, citations, and the file directory. Project pages list open action items, confirmed decisions, and meetings. **Map** opens the map |
+| Index, Gaps, Log | In the Wiki side list. Index: the wiki's index (the `INDEX.md` files), the same for everyone; chat reads it first. Gaps: `gap-engine/gaps.md`. Log: built per person, hiding any line naming something above their level; lines naming no item are C-suite only |
 | Map | Meetings, tasks, decisions, documents, projects, topics, people and connected folders, and how they link. Press a topic, project or person to focus on it; press anything else to open it |
 | Search records | Open from Wiki. Search records and topics, and download files the app holds |
 | Bots | Name, job, behaviour, what it does each run, which AI, when. Chat with one, run it, read its reports |
@@ -118,4 +119,4 @@ Open Wiki â†’ Directory to browse connected folders and file types. Open Wiki â†
 - The note reader on meetings with outsiders. It was checked on two real notes from the recurring meetings.
 
 ## Code map
-`server.py` web address and API. `chat.py` the conversation. `actions.py` everything the agent can do. `engines.py` the AI choices. `sources.py`, `files.py`, `drive.py` data. `mcp.py` people's own agents. `channels.py` messages out. `search.py` finding. `ingest.py`, `gemini.py`, `pipeline.py` meeting notes. `decisions.py`, `tasks.py`, `catalog.py`, `tags.py`, `people.py` the folder's files. `store.py` every write, and the read-only guard. `library.py`, `librarian.py` the wiki library. `bots.py`, `schedule.py`, `scheduler.py` bots and the clock. `ui/` the screens, plain JavaScript with no build step.
+`server.py` web address and API. `chat.py` the conversation. `actions.py` everything the agent can do. `engines.py` the AI choices. `sources.py`, `files.py`, `drive.py` data. `mcp.py` people's own agents. `channels.py` messages out. `recall.py` reading the wiki index first (what chat uses), `search.py` full-text search (the fallback), `gaps.py` the gap list. `ingest.py`, `gemini.py`, `pipeline.py` meeting notes. `decisions.py`, `tasks.py`, `catalog.py`, `tags.py`, `people.py` the folder's files. `store.py` every write, and the read-only guard. `library.py`, `librarian.py` the wiki library. `bots.py`, `schedule.py`, `scheduler.py` bots and the clock. `ui/` the screens, plain JavaScript with no build step.

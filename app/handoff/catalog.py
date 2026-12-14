@@ -4,7 +4,7 @@ import re
 from . import core, people as pp, tags, tasks as tk
 from .store import dump_md, load_md, next_id
 
-TYPES = {"experiment": "exp", "dataset": "dst", "doc": "doc", "report": "rpt", "code": "cod", "other": "oth"}
+TYPES = {"experiment": "exp", "dataset": "dst", "doc": "doc", "report": "rpt", "code": "cod", "other": "oth", "answer": "ans"}
 KINDS = {"gdrive": "Google Drive", "server": "Server", "computer": "A person's computer", "vault": "This folder", "other": "Other"}
 
 
@@ -164,6 +164,57 @@ def graph(p, focus=None):
         nodes = {k: v for k, v in nodes.items() if k in keep}
     edges = [e for e in edges if e["s"] in nodes and e["t"] in nodes]
     return {"nodes": list(nodes.values()), "edges": edges}
+
+
+GROUPS = {"tasks": "Action items", "meetings": "Meetings", "decisions": "Decisions", "knowledge": "Documents and filed answers", "wiki": "Library"}
+LINK = re.compile(r"^\[(.*)\]\([^)]*\)$")
+
+
+def index() -> list:
+    """The wiki's index on screen: the generated INDEX.md files, grouped. The same for everyone, because it describes the information,
+    not the person (items above staff level are never in these files)."""
+    from . import recall
+    out = {name: [] for name in GROUPS.values()}
+    for rel, iid, cells in recall.rows():
+        group = GROUPS[rel.split("/")[0]]
+        cells = [LINK.sub(r"\1", c).replace("\\[", "[").replace("\\]", "]").replace("&#124;", "|") for c in cells if c]
+        out[group].append({"id": iid, "title": cells[-1] if cells else iid, "note": " · ".join(cells[:-1])})
+    return [{"name": k, "rows": sorted(v, key=lambda r: r["id"], reverse=True)} for k, v in out.items()]
+
+
+LINE = re.compile(r"^## \[(\d{4}-\d\d-\d\d)\]\s*([\w-]+)\s*\|\s*(.*?)(?:\s*\|\s*([^|]*))?$")
+
+
+def history(p, limit=300) -> list:
+    """log.md on screen, newest first, with titles added for what this person may open.
+    GUARD: the C-suite sees every line. Anyone else sees a line only if it names at least one item and they may see all of them,
+    so the log never hints at something above their level."""
+    from . import search
+    try:
+        text = (core.root() / "log.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    names = {x["id"]: x["name"] for x in pp.load()}
+    top, seen, out = pp.clearance(p) >= core.TIERS["c-suite"], {}, []
+    for raw in reversed(text.splitlines()):
+        m = LINE.match(raw)
+        if not m:
+            continue
+        date, kind, what, who = m.groups()
+        ids = search.ids(what)
+        if "decision.confirm" in what:                      # the draft id is gone once confirmed; the decision id decides
+            ids = [i for i in ids if not i.startswith("dr-")]
+        for i in ids:
+            if i not in seen:
+                seen[i] = search.item(p, i)
+        if not top and not (ids and all(seen[i] for i in ids)):
+            continue
+        who = (who or "").strip()
+        out.append({"date": date, "type": kind, "what": what.strip(), "who": names.get(who, who),
+                    "items": [{"id": i, "title": seen[i]["title"]} for i in ids if seen[i]]})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def topic_hub(p, slug):

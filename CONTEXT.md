@@ -7,7 +7,7 @@ Find the row that matches what is happening. Read only the file it names.
 | Someone types in the app's chat | `workflows/chat/CONTEXT.md` | Whatever the request leads to, as listed in `ACTIONS.md` |
 | A meeting note appears (Drive, `inbox/`, or pasted) | `workflows/meeting-to-board/CONTEXT.md` | `meetings/`, `tasks/`, draft decisions in `decisions/drafts/` |
 | Files or folders are handed over (dropped, or a path, server or Drive folder connected) | `workflows/ingest/CONTEXT.md` | `knowledge/cards/`, plus tasks or decisions found inside |
-| Someone asks "where is / what is / who owns / what happened" | Topic page, then `INDEX.md`, then the card, then the original only if needed | An unanswered question goes to `gap-engine/gaps.md` |
+| Someone asks "where is / what is / who owns / what happened" | Topic page, then `INDEX.md`, then the card, then the original only if needed. The app's chat does the same (`workflows/chat/CONTEXT.md`) | An unanswered question goes to `gap-engine/gaps.md` |
 | Someone asks how we solved an earlier problem | `wiki/graph/INDEX.md`, then the library page and the source evidence in `edges.csv` (see `VAULT_REFERENCE.md`) | An unanswered question goes to `gap-engine/gaps.md` |
 | The librarian checks newly filed meetings and documents | `workflows/library/CONTEXT.md` | `wiki/proposals/`, then library pages after review |
 | Someone says "we decided", or a meeting records a decision | `workflows/record-decision/CONTEXT.md` | `decisions/drafts/`, then the register once confirmed |

@@ -17,7 +17,7 @@ Handoff-Agent/
 ├── meetings/  tasks/  people/  handoffs/     one file per item, each with a generated INDEX.md
 ├── decisions/              registers per project, restricted.md, drafts/, INDEX.md
 ├── bots/                   one folder per bot: BOT.md, memory.md, runs.md, output/
-├── gap-engine/gaps.md      what is broken or unknown
+├── gap-engine/gaps.md      the gap list: questions nothing filed answers (chat adds them; close by hand)
 ├── skills/                 one folder per skill: SKILL.md, listed in skills/README.md
 ├── wiki/                   orientation, library shelves, locations/ and graph/ (generated)
 ├── app/                    the app: login, clock, connections, screens (no knowledge lives there)

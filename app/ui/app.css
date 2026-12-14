@@ -106,6 +106,7 @@ code,.mono{font-family:AtkinsonMono,ui-monospace,monospace;font-size:.92em}
 .wiki-content,.wiki-section,.wiki-article{display:grid;gap:12px;min-width:0}
 .wiki-content h2,.wiki-article h2{font-size:clamp(23px,3vw,34px);margin:0}
 .wiki-home,.wiki-article{gap:25px}
+.log-line{display:grid;grid-template-columns:6.5rem 5.5rem minmax(0,1fr);gap:12px;align-items:start;padding:9px 0;border-bottom:1px solid var(--wline)}.log-line .pill{justify-self:start}.log-line div{display:grid;justify-items:start;gap:2px;overflow-wrap:anywhere}
 .wiki-title{display:grid;gap:3px}
 .wiki-projects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:10px}
 .wiki-project{display:flex;align-items:center;gap:10px;text-align:left;padding:15px;border:1px solid var(--wline);background:var(--card);border-radius:10px}

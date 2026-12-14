@@ -21,7 +21,7 @@ export async function homeView() {
 
 export async function chatView(id) {
   const c = await api("GET", "chats/" + enc(id)), flow = h("div"), wrap = h(".flow", {}, flow), bot = c.bot && (S.me.bots.find(b => b.id === c.bot)?.name || c.bot);
-  flow.append(...c.messages.map((m, i) => message(c, m)));
+  flow.append(...c.messages.map((m, i) => message(c, m, i)));
   if (!c.messages.length) flow.append(h("p.mute", {}, bot ? `You are talking to ${bot}.` : "Ask anything."));
   const box = composer(c, bot ? "Message " + bot : "Reply, or add files"), el = h(".talk", {}, wrap, h(".dock", {}, h("div", {}, box)));
   const down = () => requestAnimationFrame(() => wrap.scrollTop = wrap.scrollHeight);
@@ -63,10 +63,23 @@ function sources(m) {
   return m.sources?.length > 0 && h(".srcs", {"aria-label": "Sources"}, m.sources.map(s => h("button", {onclick: () => S.openItem(s.id), title: s.title}, h("em", {}, s.kind), h("span", {}, s.title))));
 }
 
-function message(c, m) {
+// An AI answer worth keeping becomes a card in the wiki, so the next question finds it in the index.
+function fileButton(c, m, i) {
+  if (m.filed) return h(".row.small.mute", {}, "Filed in the wiki as ", inline(`[${m.filed}]`));
+  if (!m.fileable || !Number.isInteger(i)) return null;
+  const el = h(".row.small", {}, h("button.link", {onclick: run(async () => {
+    const r = await api("POST", `chats/${c.id}/file/${i}`, {});
+    m.filed = r.id;
+    const undo = r.undo && h("button.link", {onclick: run(async () => { await api("POST", `chats/${c.id}/undo/${r.undo}`, {}); undo.replaceWith(h("span", {}, "Undone")); toast("Removed from the wiki"); })}, "Undo");
+    el.replaceChildren(h("span.mute", {}, "Filed in the wiki as "), ...inline(`[${r.id}]`), ...(undo ? [undo] : []));
+  })}, "File this answer in the wiki"));
+  return el;
+}
+
+function message(c, m, i) {
   if (m.role === "user") return h(".m.me", {}, m.text && h(".say", {}, inline(m.text)), m.attached?.length > 0 && h(".stack.tight", {style: "justify-items:end"}, h(".srcs", {}, m.attached.map(a => h("button", {onclick: () => S.openItem(a.id)}, h("em", {}, a.kind), h("span", {}, a.title)))),
     m.attached.filter(a => a.say).map(a => h(".small.mute", {}, stepLine(c, {say: a.say, undo: a.undo, undone: a.undone})))));
-  return h(".m.agent", {}, m.steps?.length > 0 && h(".steps", {}, m.steps.map(s => stepLine(c, s))), h(".say", {}, md(m.text)), m.cards?.map(x => card(c, x)), sources(m));
+  return h(".m.agent", {}, m.steps?.length > 0 && h(".steps", {}, m.steps.map(s => stepLine(c, s))), h(".say", {}, md(m.text)), m.cards?.map(x => card(c, x)), sources(m), fileButton(c, m, i));
 }
 
 // ---- the message box ----
@@ -144,7 +157,7 @@ function composer(c, hint) {
       state.replaceChildren(dots());
       const r = await fetch(`/api/chats/${chat.id}/send`, {method: "POST", headers: {"X-Key": S.key}, body: JSON.stringify({text: said, attached, engine: eng ? eng.value : ""})});
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Something went wrong");
-      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", end = null;
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", end = null, endAt = null;
       for (let x; !(x = await rd.read()).done;) {
         buf += dec.decode(x.value, {stream: true});
         const parts = buf.split("\n"); buf = parts.pop();
@@ -152,14 +165,14 @@ function composer(c, hint) {
           const e = JSON.parse(p);
           if (e.type === "step") line(e);
           else if (e.type === "thinking") state.replaceChildren(dots(e.note));
-          else if (e.type === "done") end = e.message;
+          else if (e.type === "done") { end = e.message; endAt = e.index; }
           else if (e.type === "error") throw new Error(e.error);
           else if (e.type === "title") S.drawSide();
         }
       }
       if (!end) throw new Error("The connection dropped. The answer will be here when you reopen this chat.");
       mine.replaceWith(message(chat, {role: "user", text: said, attached: attached.map((a, i) => ({id: a.id, title: files.filter(f => !failed.includes(f.name))[i]?.name || a.id, kind: "added", say: a.text, undo: a.undo}))}));
-      live.replaceWith(message(chat, end)); talk.down();
+      live.replaceWith(message(chat, end, endAt)); talk.down();
     } catch (e) { state.replaceChildren(h("p", {style: "color:var(--bad)"}, e.message)); const ta = talk?.querySelector("textarea"); if (said && ta && !ta.value) ta.value = said; }
     finally { busy.delete(chat.id); box.setBusy(false); el.setBusy(false); S.drawSide(); box.querySelector("textarea")?.focus(); }
   });

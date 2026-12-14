@@ -58,19 +58,50 @@ function article(page) {
     relationList("Related pages", page.related, false), relationList("What links here", page.backlinks, true));
 }
 
+// The index, the gaps and the log: what a person would read in the folder. The index and the gaps are the same for everyone.
+function indexView(groups) {
+  return h("section.wiki-section", {}, h("h2", {}, "Index"), h("p.mute", {}, "The wiki's index: one line per filed item, the same for everyone. Chat reads this first. Press a line to open it."),
+    groups.map(group => h("details", {open: group.rows.length > 0 && group.rows.length <= 40},
+      h("summary", {}, h("b", {}, group.name), h("span.small.mute", {}, ` ${group.rows.length}`)),
+      h(".list", {}, group.rows.map(entry => h("button.item.wiki-result", {onclick: () => S.openItem(entry.id)},
+        h("div", {}, h("b", {}, entry.title), h("p.small", {}, entry.note)), h("span.small.mute.mono", {}, entry.id)))))));
+}
+
+function gapsView(list) {
+  return h("section.wiki-section", {}, h("h2", {}, "Gaps"), h("p.mute", {}, "Questions nothing filed could answer, from gap-engine/gaps.md. Close one by changing open to closed in that file."),
+    list.length ? h(".list", {}, list.map(g => h(".log-line", {},
+      h("span.small.mute.mono", {}, g.date), h("span.pill" + (g.status === "open" ? ".warn" : ""), {}, g.status),
+      h("div", {}, h("p.small", {}, g.what), h("p.small.mute", {}, `${g.id} · found in ${g.found} · owner: ${g.owner}`)))))
+      : empty("No gaps yet. One is added when a question finds nothing filed."));
+}
+
+function logView(lines) {
+  return h("section.wiki-section", {}, h("h2", {}, "Log"), h("p.mute", {}, "What happened, newest first."),
+    lines.length ? h(".list", {}, lines.map(entry => h(".log-line", {},
+      h("span.small.mute.mono", {}, entry.date), h("span.pill", {}, entry.type),
+      h("div", {}, h("p.small", {}, entry.what, entry.who && h("span.mute", {}, ` · ${entry.who}`)),
+        entry.items.map(item => item.id.startsWith("lib-") ? null
+          : h("button.link.small", {onclick: () => S.openItem(item.id)}, item.title))))))
+      : empty("Nothing has been logged yet. A line is added when a note is filed, a task is added, a decision is confirmed or a folder is connected."));
+}
+
 export async function wikiView(arg) {
   const {pages} = await api("GET", "wiki");
   const selected = pages.find(page => page.id === arg);
   const shelf = arg.startsWith("shelf:") ? SHELVES.find(([kind]) => `shelf:${kind}` === arg) : null;
   const search = h("input", {type: "search", placeholder: "Search pages, decisions, meetings and action items", "aria-label": "Search Wiki"});
   const navButton = (id, name, count) => h("button.wiki-nav-item", {
-    "aria-current": id === (shelf?.[0] ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
+    "aria-current": id === (shelf?.[0] || ["index", "gaps", "log"].includes(arg) ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
     onclick: () => S.go("wiki", id),
   }, h("span", {}, name), Number.isInteger(count) && h("span.small.mute", {}, count));
   const nav = h("nav.wiki-nav", {"aria-label": "Wiki shelves"}, navButton("", "Overview"),
-    SHELVES.map(([kind, name]) => navButton(`shelf:${kind}`, name, pages.filter(page => page.kind === kind).length)));
+    SHELVES.map(([kind, name]) => navButton(`shelf:${kind}`, name, pages.filter(page => page.kind === kind).length)),
+    navButton("index", "Index"), navButton("gaps", "Gaps"), navButton("log", "Log"));
   const shelfPages = shelf && pages.filter(page => page.kind === shelf[0]);
-  const content = selected ? article(await api("GET", "wiki/" + enc(selected.id)))
+  const content = arg === "index" ? indexView(await api("GET", "index"))
+    : arg === "gaps" ? gapsView(await api("GET", "gaps"))
+    : arg === "log" ? logView(await api("GET", "log"))
+    : selected ? article(await api("GET", "wiki/" + enc(selected.id)))
     : shelf ? h("section.wiki-section", {}, h("h2", {}, shelf[1]), shelfPages.length ? shelfPages.map(row)
       : empty(shelf[0] === "location" ? "No connected folders are visible to you." : "No published pages on this shelf yet."))
     : arg ? empty("That page is unavailable.", h("button.btn", {onclick: () => S.go("wiki")}, "Wiki overview")) : welcome(pages);
