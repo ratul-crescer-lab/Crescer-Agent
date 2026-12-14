@@ -197,6 +197,12 @@ Key and password files (`.env`, `id_rsa`, `*.pem` and similar), hidden folders a
 
 ---
 
+### Meeting folders (one per meeting)
+
+After Google Drive is connected, a C-suite member opens **Meetings** and presses **Add a meeting folder**: the meeting's name (Iris, Bhumi, ...), the Drive folder's link, and who can see it. The signed-in account must be able to open that folder; with a key file, share it with the key's address.
+
+Meeting notes in that folder (and its subfolders) are filed under that name, and under the project of the same name. They are not read a second time by the account-wide reader, so meetings do not mix. Only real meeting notes are taken; other files are counted and left alone. Removing the folder keeps what was already filed.
+
 ## Connecting an AI
 
 The agent works without any AI: it searches, lists, adds action items, files documents and reads meeting notes by fixed rules. An AI adds written answers.

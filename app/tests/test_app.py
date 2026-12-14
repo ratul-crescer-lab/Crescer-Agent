@@ -1121,6 +1121,59 @@ class TestMapAndLog(App):
         self.assertNotIn("graphify", (APP / "ui" / "knowledge.js").read_text(encoding="utf-8").lower())
 
 
+class TestMeetingFolders(App):
+    """One Drive folder per meeting, set up by the C-suite. Stand-in Google."""
+
+    def test_each_folder_files_its_own_meetings(self):
+        from urllib.parse import unquote
+        from handoff import drive, meeting_folders, recall
+        doc, fold = "application/vnd.google-apps.document", drive.FOLDER
+        note = lambda what: f"## **Weekly**\n\n**Attendees:** Geoff, Ratul\nDate: 2026-12-10\n\n## Next steps\n\n- [Ratul] {what} by Friday\n"
+        files = {"IRIS000000000000000001": ("Iris", fold, None, ""), "BHUMI00000000000000001": ("Bhumi", fold, None, ""),
+                 "f1": ("Weekly - Notes by Gemini", doc, "IRIS000000000000000001", "## **Weekly**\n\n### **Next steps**\n\n- [ ] \\[Ratul Example\\] Calibrate the iris camera: Do it on the bench.  \n"),
+                 "f2": ("Budget sheet", doc, "IRIS000000000000000001", "title: budget\nNumbers only."),
+                 "f3": ("Weekly", doc, "BHUMI00000000000000001", note("Fetch the bhumi imagery"))}
+        entry = lambda i: {"id": i, "name": files[i][0], "mimeType": files[i][1], "modifiedTime": "2026-12-10T10:00:00Z", "parents": [files[i][2]] if files[i][2] else []}
+
+        def fake(url, data=None, headers=None, raw=False, hosts=None, **k):
+            self.assertEqual(hosts, drive.HOSTS)
+            url = unquote(url)
+            if raw:
+                return files[url.split("/files/")[1].split("/")[0].split("?")[0]][3].encode()
+            if "/files/" in url:
+                return entry(url.split("/files/")[1].split("?")[0])
+            q = url.split("?q=")[1].split("&pageSize")[0]
+            if q.startswith("name = "):
+                return {"files": [entry(i) for i in files if files[i][0] == q.split("'")[1] and files[i][1] == fold]}
+            if " in parents" in q:
+                return {"files": [entry(i) for i in files if files[i][2] == q.split("'")[1]]}
+            return {"files": [entry(i) for i in files if "Notes by Gemini" not in q or "Notes by Gemini" in files[i][0]]}
+        real, tok = drive.request, drive._token
+        drive.request, drive._token = fake, lambda sa: "T"
+        try:
+            body = {"name": "Iris", "folder": "https://drive.google.com/drive/folders/IRIS000000000000000001", "access": "staff"}
+            self.assertIn("connect Google Drive first", self.call("geoff", "POST", "meeting-folders", body)[1]["error"].lower().replace("google drive", "Google Drive"))
+            key = json.dumps({"type": "service_account", "client_email": "agent@x.iam.gserviceaccount.com", "private_key": "-----BEGIN PRIVATE KEY-----x"})
+            self.ok("geoff", "PUT", "drive", {"key_file": key})
+            self.assertEqual(self.call("pratyaksh", "POST", "meeting-folders", body)[0], 403)        # leads cannot set one up
+            iris = self.ok("geoff", "POST", "meeting-folders", body)
+            self.assertEqual((iris["notes"], iris["skipped"], iris["project"]), (1, 1, "iris"), iris)
+            bhumi = self.ok("geoff", "POST", "meeting-folders", {"name": "Bhumi", "folder": "Bhumi"})   # by folder name
+            self.assertEqual(bhumi["notes"], 1, bhumi)
+            drive.refresh(drive._source()["id"])                                          # the account-wide look again
+            got = [(m.get("series"), m["project"]) for m in self.ok("geoff", "GET", "meetings") if m.get("series")]
+            self.assertEqual(sorted(got), [("Bhumi", "bhumi"), ("Iris", "iris")])                    # once each, never mixed
+            mine = [t for t in self.ok("geoff", "GET", "tasks") if "iris camera" in t["title"]]
+            self.assertEqual([t["project"] for t in mine], ["iris"])
+            index = (self.root / "meetings" / "INDEX.md").read_text(encoding="utf-8")
+            self.assertIn("Iris: ", index)
+            self.ok("geoff", "DELETE", "meeting-folders/" + iris["id"])
+            self.assertIn("Iris", [m.get("series") for m in self.ok("geoff", "GET", "meetings")])      # what was filed stays
+        finally:
+            drive.request, drive._token = real, tok
+            drive._tok.clear()
+
+
 class TestIndexAndLog(App):
     ai_on = False
 

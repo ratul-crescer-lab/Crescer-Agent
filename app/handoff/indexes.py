@@ -18,6 +18,12 @@ def _cells(*xs):
     return " | ".join(str(x).replace("\n", " ").replace("|", "/") for x in xs)
 
 
+def _named(f) -> str:
+    """A meeting from a meeting folder is listed under its meeting name, so a question naming it finds it."""
+    s = f.get("series", "")
+    return f"{s}: {f['title']}" if s and s.lower() not in str(f["title"]).lower() else f["title"]
+
+
 def _scan(folder: Path, pattern: str, line, sort_key, reverse=True):
     rows = []
     for f in sorted(folder.glob(pattern)):
@@ -52,7 +58,7 @@ def rebuild(kind: str) -> None:
                       lambda f: f["id"])
         _write(v / "tasks", "Tasks", lines, "| id | status | owner | due | project | topics | title |\n|---|---|---|---|---|---|---|\n")
     elif kind == "meetings":
-        lines = _scan(v / "meetings", "mtg-*.md", lambda f, b: f"| {_cells(f['id'], f.get('date') or '', f.get('project', ''), ', '.join(f.get('topics', [])), len(f.get('tasks_extracted', [])), f['title'])} |",
+        lines = _scan(v / "meetings", "mtg-*.md", lambda f, b: f"| {_cells(f['id'], f.get('date') or '', f.get('project', ''), ', '.join(f.get('topics', [])), len(f.get('tasks_extracted', [])), _named(f))} |",
                       lambda f: (f.get("date") or "", f["id"]))
         _write(v / "meetings", "Meetings", lines, "| id | date | project | topics | tasks | title |\n|---|---|---|---|---|---|\n")
     elif kind == "cards":

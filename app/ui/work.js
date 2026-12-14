@@ -91,13 +91,37 @@ const history = it => it.history?.length > 0 && h("details", {}, h("summary", {}
 export async function meetingsView() {
   const all = await api("GET", "meetings"), q = h("input", {placeholder: "Filter by title, person or project", "aria-label": "Filter"}), out = h("div");
   const draw = () => {
-    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = all.filter(m => { const s = [m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
-    out.replaceChildren(...hit.slice(0, 200).map(m => h("button.item", {onclick: () => S.openItem(m.id)}, h("div", {}, h("b", {}, m.title), h("p", {}, [day(m.date) || "No date", (m.attendees || []).map(person).join(", ")].filter(Boolean).join(". "))),
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = all.filter(m => { const s = [m.series, m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
+    out.replaceChildren(...hit.slice(0, 200).map(m => h("button.item", {onclick: () => S.openItem(m.id)}, h("div", {}, h(".row", {}, h("b", {}, m.title), m.series && h("span.pill.act", {}, m.series)), h("p", {}, [day(m.date) || "No date", (m.attendees || []).map(person).join(", ")].filter(Boolean).join(". "))),
       h(".row.small.mute", {}, m.tasks_extracted?.length > 0 && many(m.tasks_extracted.length, "task"), m.decisions_drafted?.length > 0 && h("span.pill", {}, many(m.decisions_drafted.length, "decision"))))));
     if (!hit.length) out.replaceChildren(empty(all.length ? "No meeting matches that." : "No meetings yet. Paste a Gemini note, drop the file, or connect the folder they are saved in."));
   };
   q.oninput = draw; draw();
-  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste a note"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), all.length > 6 && q, out);
+  const mf = await api("GET", "meeting-folders").catch(() => null);
+  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste a note"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), mf && meetingFolders(mf), all.length > 6 && q, out);
+}
+
+// One Drive folder per meeting, set up by the C-suite after Google Drive is connected. Notes in it are filed under that meeting's name.
+function meetingFolders(mf) {
+  if (!mf.can_set_up && !mf.folders.length) return null;
+  const again = () => S.refresh();
+  const add = () => {
+    const name = h("input", {placeholder: "Iris", list: "meeting-names"}), folder = h("input", {placeholder: "https://drive.google.com/drive/folders/...", spellcheck: "false"}), lvl = levels("staff");
+    const d = dialog("Add a meeting folder", h("p.mute", {}, `The folder on Google Drive where this meeting's notes are saved. ${mf.email} must be able to open it${mf.mode === "key" ? ", so share it with that address as Viewer" : ""}.`),
+      field("Meeting name", name), h("datalist", {id: "meeting-names"}, S.me.projects.map(p => h("option", {value: p[0].toUpperCase() + p.slice(1)}))),
+      field("Folder link", folder, "Open the folder in Drive and copy the address. A path such as Meetings/Iris also works."), field("Who can see its meetings and tasks", lvl),
+      h(".row", {}, h("button.btn.go", {onclick: run(async () => {
+        const r = await api("POST", "meeting-folders", {name: name.value, folder: folder.value, access: lvl.value});
+        d.close(); toast(r.problem ? "Added, but: " + r.problem : `${r.name}: ${many(r.notes, "meeting note")} found`, {bad: !!r.problem}); again();
+      })}, "Add"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
+  };
+  return h("section", {}, h(".row", {style: "margin-bottom:8px"}, h("h2.grow", {}, "Meeting folders"), mf.can_set_up && mf.ready && h("button.btn", {onclick: add}, "Add a meeting folder")),
+    !mf.ready && h("p.mute", {}, "Connect Google Drive once, then add one folder for each meeting. ", h("button.link", {onclick: () => S.go("data")}, "Set up Google Drive")),
+    mf.ready && !mf.folders.length && h("p.mute", {}, "One Drive folder per meeting, such as Iris or Bhumi. Its notes are filed under that name and kept apart."),
+    mf.folders.length > 0 && h("div", {}, mf.folders.map(f => h(".item", {}, h("div", {}, h(".row", {}, h("b", {}, f.name), h("span.pill", {}, S.me.levels[f.access]), f.problem && h("span.pill.bad", {}, f.problem)),
+      h("p", {}, `Drive folder “${f.folder_name}”. ${many(f.notes || 0, "meeting note")}` + (f.skipped ? `, ${many(f.skipped, "file")} left alone (not a meeting note)` : "") + (f.checked ? `. Checked ${ago(f.checked)}.` : "."))),
+      h(".row", {}, can("add_meeting") && h("button.btn.small", {onclick: run(async () => { const r = await api("POST", `meeting-folders/${f.id}/check`, {}); toast(r.problem || `${r.name}: ${many(r.notes, "meeting note")}`, {bad: !!r.problem}); again(); })}, "Check now"),
+        mf.can_set_up && h("button.btn.small", {onclick: () => sure(`Remove the ${f.name} folder?`, "The agent stops reading it. Meetings and tasks already filed stay, and nothing on Drive changes.", "Remove", async () => { await api("DELETE", "meeting-folders/" + f.id); again(); })}, "Remove"))))));
 }
 
 // ---- decisions ----

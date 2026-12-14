@@ -14,7 +14,7 @@ from .store import load_json, save_json, write_atomic
 SKIP = {"readme.md", "index.md"}
 
 
-def hold(floors: dict) -> None:
+def hold(floors: dict, meta=None) -> None:
     """The meeting-notes bot is off: the notes wait in inbox/ unread. Remember each one's level now, so that when the bot is
     switched back on a note from a restricted folder is still filed at that level, never below it."""
     with core.LOCK:
@@ -23,12 +23,14 @@ def hold(floors: dict) -> None:
         for name, level in floors.items():
             rec = state["files"].setdefault(name, {"hash": "", "status": "waiting", "failures": 0})
             rec["floor"] = level
+            if meta:
+                rec["meta"] = meta
             if rec.get("status") in ("done", "skipped"):
                 rec["hash"] = ""                                 # an edited note is read again when the bot comes back
         save_json(path, state)
 
 
-def run_once(force=False, floors=None, only=None) -> dict:
+def run_once(force=False, floors=None, only=None, meta=None) -> dict:
     """floors: {file name: level}. A note from a restricted folder never becomes visible below that level.
     only: read just these inbox files (a note a person pasted or uploaded), leaving any others for the meeting-notes bot."""
     cfg, vault = core.config(), core.vault()
@@ -44,6 +46,8 @@ def run_once(force=False, floors=None, only=None) -> dict:
         if floors and p.name in floors:
             rec = state["files"].setdefault(p.name, {"hash": fp, "status": "new", "failures": 0})
             rec["floor"] = floors[p.name]
+            if meta:
+                rec["meta"] = meta                                 # the meeting folder it came from
         if rec and rec["hash"] == fp and (rec["status"] in ("done", "skipped") or rec.get("failures", 0) >= cfg["failure_limit"]):
             continue
         # WHY: "only" means a person handed this one over as a note; files the app finds by itself must pass the strict test
@@ -75,7 +79,7 @@ def run_once(force=False, floors=None, only=None) -> dict:
             if rec["hash"] != fp:
                 rec.update(hash=fp, status="new", failures=0)
             try:
-                results.append(process_note(p, vault, people, cfg, pre.get(p.name), rec.get("floor", "staff")))
+                results.append(process_note(p, vault, people, cfg, pre.get(p.name), rec.get("floor", "staff"), rec.get("meta")))
                 rec.update(status="done", failures=0)
             except Exception as e:  # noqa: BLE001
                 rec["failures"] += 1

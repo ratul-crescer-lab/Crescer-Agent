@@ -245,25 +245,29 @@ def refresh(sid) -> dict:
         rows.append([rel, int(i.get("size") or 0), t, i.get("webViewLink", "")])
         where[rel] = [i["id"], i["mimeType"], i.get("modifiedTime", "")]
     old = load_json(_map_file(), {})
-    save_json(_map_file(), {"files": where, "read": old.get("read", {})})
+    save_json(_map_file(), {"files": where, "read": old.get("read", {}), "names": old.get("names", {})})
     sources.store(sid, sorted(rows), sources.texts(sid))
-    _notes(sid, tok, where, old.get("read", {}))
+    from . import meeting_folders
+    claimed = meeting_folders.read_all(sid, tok)                     # meeting folders first; their files are not read again below
+    _notes(sid, tok, {rel: v for rel, v in where.items() if v[0] not in claimed}, old.get("read", {}))
     return sources.load()[sid]
 
 
 def _notes(sid, tok, where, read):
     """Gemini meeting notes are fetched as Markdown and go through the normal meeting workflow. Each version once."""
     found, new = {}, dict(read)
+    mapping = load_json(_map_file(), {})
+    names = mapping.setdefault("names", {})
     for rel, (fid, mime, mod) in where.items():
         if "Notes by Gemini" in rel and mime in EXPORT and read.get(fid) != mod and len(found) < MAX_NOTES:
             try:
-                found[files.clean_name(rel) + ".md"] = _fetch(tok, fid, mime).decode("utf-8", "replace")
+                found[names.setdefault(fid, files.clean_name(rel) + ".md")] = _fetch(tok, fid, mime).decode("utf-8", "replace")
                 new[fid] = mod
             except NetError:
                 continue                                              # tried again at the next look
     if found:
         sources.collect_notes(sid, found)
-        save_json(_map_file(), {"files": where, "read": new})
+        save_json(_map_file(), mapping | {"read": new})
 
 
 def _fetch(tok, fid, mime, limit=5_000_000) -> bytes:

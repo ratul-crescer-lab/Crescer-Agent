@@ -26,6 +26,11 @@ def _due(text, meeting_date):
     return None
 
 
+def _heading(raw) -> str:
+    """A line without the markdown a Google Doc export adds around headings and bold labels."""
+    return re.sub(r"^#{1,6}\s+|\*\*", "", raw.strip()).strip()
+
+
 def is_note(text: str, filename: str) -> bool:
     """True only for a real meeting note: a Gemini export, or a plain note that says who attended and has a "Next steps",
     "Action items" or "Status updates" section with at least one bullet. A title alone, or a heading alone, is not enough."""
@@ -35,7 +40,7 @@ def is_note(text: str, filename: str) -> bool:
     # GUARD: connected folders hold design notes, configs and code with "title:" lines; none of those may become meetings
     attendees, section = False, False
     for raw in text.lstrip("\ufeff").splitlines():
-        line = raw.strip()
+        line = _heading(raw)
         if re.match(r"attendees\s*:\s*[A-Z]", line, re.I):
             attendees = True
         elif H_ITEMS.match(line) or H_STATUS.match(line):
@@ -59,7 +64,7 @@ def _parse_plain(text: str, filename: str) -> dict:
     meta = {"title": filename, "date": None, "attendees": []}
     section, summary, items = None, [], []
     for raw in text.splitlines():
-        line = raw.strip()
+        line = _heading(raw)
         if not line:
             continue
         mm = re.match(r"^(title|date|attendees)\s*:\s*(.+)$", line, re.I)

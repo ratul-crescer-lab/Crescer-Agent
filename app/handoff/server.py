@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
+from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, meeting_folders, people as pp, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
 from .store import recording
 
 UI = core.APP / "ui"
@@ -178,6 +178,24 @@ def _note(me, d, q):
     if not m:
         raise ValueError("that does not look like a meeting note. It needs a Next steps or Action items part")
     return {"id": m["meeting"], "title": m["title"], "text": sources.note_report(m), "undo": actions.keep_undo(me, m["title"], ch)}
+
+
+@route("GET", "meeting-folders")
+def _folders(me, d, q):
+    _not_labeller(me)
+    return meeting_folders.list_for(me)
+
+
+@route("POST", "meeting-folders")
+def _folder_add(me, d, q): return meeting_folders.add(me, d)
+
+
+@route("POST", "meeting-folders/{id}/check")
+def _folder_check(me, d, q, fid): return meeting_folders.check(me, fid)
+
+
+@route("DELETE", "meeting-folders/{id}")
+def _folder_remove(me, d, q, fid): return meeting_folders.remove(me, fid) or {"ok": True}
 
 
 @route("GET", "decisions")

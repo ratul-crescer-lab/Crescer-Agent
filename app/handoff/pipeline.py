@@ -52,7 +52,7 @@ def _existing_meeting(meetings_dir: Path, link: str):
     return None
 
 
-def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="staff") -> dict:
+def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="staff", meta=None) -> dict:
     text = Path(note_path).read_text(encoding="utf-8")
     note = note or parse_note(text, Path(note_path).stem)
     meetings_dir, tasks_dir = vault / "meetings", vault / "tasks"
@@ -65,6 +65,9 @@ def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="st
     attendees = [resolve(a, people, emails.get(a)) or a for a in note["attendees"]]
     unresolved = {a for a in note["attendees"] if not resolve(a, people, emails.get(a))}
     project = tags.suggest_project(note["title"] + " " + note["summary"]) or tags.suggest_project(blob)
+    before = load_md(meetings_dir / f"{mid}.md")[0] if (meetings_dir / f"{mid}.md").exists() else {}
+    series = (meta or {}).get("series") or before.get("series", "")          # a meeting folder names the meeting and may set its project
+    project = (meta or {}).get("project") or project
     m_topics = tags.suggest_topics(blob)
     outside = [o["name"] for o in note.get("outside_parties", [])]
 
@@ -164,7 +167,7 @@ def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="st
             {"id": mid, "title": note["title"], "date": note["date"], "attendees": attendees, "notes_link": link,
              "transcript_link": note.get("transcript_link", ""), "project": project, "topics": m_topics,
              "tasks_extracted": sorted(set(created + updated)), "decisions_drafted": drafted, "ingested": date.today().isoformat(),
-             "access": m_access, "access_reason": restricted}, body)
+             "access": m_access, "access_reason": restricted} | ({"series": series} if series else {}), body)
     indexes.rebuild("meetings")
     indexes.rebuild("tasks")
     return {"meeting": mid, "title": note["title"], "created": created, "updated": updated, "decisions": drafted, "review": review,

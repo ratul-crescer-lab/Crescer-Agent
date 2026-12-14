@@ -381,7 +381,7 @@ def refresh(sid) -> dict:
     return load()[sid]
 
 
-def collect_notes(sid, found: dict):
+def collect_notes(sid, found: dict, floor="", meta=None):
     """New meeting notes in a connected folder are copied to inbox/ and go through the normal meeting workflow. found: {path: text}"""
     s, floors = load()[sid], {}
     seen = dict(s.get("note_files") or {})                          # path in the folder -> name in inbox/, so an edited note updates its meeting
@@ -396,16 +396,16 @@ def collect_notes(sid, found: dict):
             nm = f"{sid} {nm}"
         nm = seen.setdefault(rel, nm)
         write_atomic(box / nm, text)
-        floors[nm] = s.get("notes_access", "staff")
+        floors[nm] = floor or s.get("notes_access", "staff")
     _save(sid, note_files=seen)
     if not floors:
         return None
     from . import bots
     if not bots.ingest_on():                                        # GUARD: meeting-notes bot is off, so the notes wait in inbox/ until it is on
-        ingest.hold(floors)
+        ingest.hold(floors, meta)
         return None
-    r = ingest.run_once(floors=floors)
-    bots.notes_found(r, s.get("name") or s.get("host") or "a connected folder")
+    r = ingest.run_once(floors=floors, meta=meta)
+    bots.notes_found(r, (meta or {}).get("series") or s.get("name") or s.get("host") or "a connected folder")
     return r
 
 
