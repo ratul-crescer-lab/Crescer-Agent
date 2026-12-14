@@ -46,7 +46,8 @@ def run_once(force=False, floors=None, only=None) -> dict:
             rec["floor"] = floors[p.name]
         if rec and rec["hash"] == fp and (rec["status"] in ("done", "skipped") or rec.get("failures", 0) >= cfg["failure_limit"]):
             continue
-        if not is_note(data.decode("utf-8", "replace"), p.name):
+        # WHY: "only" means a person handed this one over as a note; files the app finds by itself must pass the strict test
+        if not (only and p.name in only) and not is_note(data.decode("utf-8", "replace"), p.name):
             state["files"][p.name] = {**(rec or {}), "hash": fp, "status": "skipped", "failures": 0}     # not a meeting note: left alone
             continue
         pending.append((p, fp))

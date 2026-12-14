@@ -58,6 +58,10 @@ class TestParser(unittest.TestCase):
     def test_not_a_note(self):
         from handoff import extract
         self.assertFalse(extract.is_note("# Inbox\n\nDrop files here.", "README.md"))
+        for text in ('---\ntitle: "Machine Living Atlas"\n---\nBody.', "class A:\n    title: str\n", "# Plan\n\nNext steps\n- write the parser\n",
+                     "Title: Design\nDate: 2026-12-01\n\nOverview text.", "Attendees: Geoff, Ratul\n\nNext steps\n\nNothing was agreed."):
+            self.assertFalse(extract.is_note(text, "MEMORY.md"), text)
+        self.assertTrue(extract.is_note("Attendees: Geoff\n\nAction items:\n\n- [Ratul] Check the cable\n", "sync.txt"))
 
     @unittest.skipUnless(os.environ.get("HANDOFF_REAL_NOTES"), "no real notes folder given")
     def test_real_notes(self):

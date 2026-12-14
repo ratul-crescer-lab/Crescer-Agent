@@ -8,6 +8,18 @@ A company agent for Crescer. It keeps track of meetings, action items, decisions
 
 ---
 
+## How it works
+
+![How the agent works: sources are filed into a folder of plain files; chat reads the wiki index first and searches every file only as a fallback; gaps and filed answers go back into the folder](docs/how-it-works.png)
+
+1. **Filing.** Meeting notes and files are read by fixed rules into a folder of plain files. A decision counts only after the person who made it confirms it.
+2. **Asking.** Chat reads the wiki's index first and opens only the items it points to. It searches every file only when the index points nowhere.
+3. **Remembering.** A question nothing answers goes on the gap list. A good answer can be filed back into the folder.
+
+The same diagram as a page: [`docs/how-it-works.html`](docs/how-it-works.html) (download it and open it in a browser).
+
+---
+
 ## Contents
 
 1. [Talking to the agent: phrases that work](#talking-to-the-agent-phrases-that-work)
@@ -93,7 +105,7 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 
 ## How work flows through it
 
-1. **A meeting note arrives**: from Google Drive (Gemini notes), a connected folder, a file dropped in chat, or a paste.
+1. **A meeting note arrives**: from Google Drive (Gemini notes), a connected folder, a file dropped in chat, or a paste. It counts as one only if it is a Gemini export, or has an `Attendees:` line and a `Next steps`, `Action items` or `Status updates` section with bullets.
 2. **The meeting-notes bot reads it**: the "Next steps" become action items for each named owner, and decisions become drafts. No AI is needed for this; an AI helps with messy notes when one is connected.
 3. **People check**: unclear owners or topics wait in **Needs you**. The person who made a decision confirms it, and only then does it enter the register.
 4. **The librarian suggests links** between wiki pages (problem → method → tool), each with a quotation from its source. A lead approves or dismisses each one. It can be switched off.

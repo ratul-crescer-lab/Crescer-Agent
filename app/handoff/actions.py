@@ -289,7 +289,7 @@ def _task_update(c, id="", status="", owner="", due="", note=""):
 @action("note.add", "Turn the meeting note in the person's last message into a meeting, tasks and decision drafts. Use it when they paste a note; never retype the note.", {"title": "the meeting's name"}, who="lead")
 def _note(c, title="Meeting"):
     if len(c.message) < 80 or not is_note(c.message, title):
-        raise ValueError("that message does not look like a meeting note. It needs a 'Next steps' or 'Action items' heading")
+        raise ValueError("that message does not look like a meeting note. It needs an 'Attendees:' line and a 'Next steps' or 'Action items' heading with bullets under it")
     name = ingest.add_pasted_note(title, c.message)
     r = ingest.run_once(only={name})
     m = next((x for x in r["meetings"] if sources._links(x["meeting"], name)), None)

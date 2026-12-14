@@ -27,9 +27,25 @@ def _due(text, meeting_date):
 
 
 def is_note(text: str, filename: str) -> bool:
-    """True for a Gemini export, or a plain note with a Title/Next steps header. Anything else is not a meeting note."""
+    """True only for a real meeting note: a Gemini export, or a plain note that says who attended and has a "Next steps",
+    "Action items" or "Status updates" section with at least one bullet. A title alone, or a heading alone, is not enough."""
     from . import gemini
-    return gemini.is_gemini(text, filename) or bool(re.search(r"^\s*(title\s*:|(suggested\s+)?next steps\s*:?\s*$|action items\s*:?\s*$)", text, re.I | re.M))
+    if gemini.is_gemini(text, filename):
+        return True
+    # GUARD: connected folders hold design notes, configs and code with "title:" lines; none of those may become meetings
+    attendees, section = False, False
+    for raw in text.lstrip("\ufeff").splitlines():
+        line = raw.strip()
+        if re.match(r"attendees\s*:\s*[A-Z]", line, re.I):
+            attendees = True
+        elif H_ITEMS.match(line) or H_STATUS.match(line):
+            section = True
+        elif section and BULLET.match(raw):
+            if attendees:
+                return True
+        elif line and section:
+            section = False
+    return False
 
 
 def parse_note(text: str, filename: str) -> dict:
