@@ -1278,14 +1278,26 @@ class TestNotesAndBrief(App):
         graph = self.ok("geoff", "GET", "graph")
         self.assertTrue({"topic:infrastructure", "project:iris"} <= {e["t"] for e in graph["edges"] if e["s"] == n["id"]})
 
-    def test_a_note_needs_a_project_and_a_known_tag(self):
+    def test_a_note_needs_a_project_and_only_known_tags(self):
         self.assertEqual(self.add("ratul", project="")[0], 400)
         self.assertEqual(self.add("ratul", topics=["made-up"])[0], 400)
-        self.assertEqual(self.add("ratul", topics=[], text="nothing to go on")[0], 400)
+        self.assertEqual(self.add("ratul", topics=[], text="nothing to go on")[1]["topics"], [])         # tags are optional: the project is what matters
         code, n = self.add("ratul", topics=[], text="The server disk is nearly full")            # picked from the words
         self.assertEqual((code, n["topics"]), (200, ["infrastructure"]))
         self.assertEqual(self.add("lab")[0], 403)
         self.assertEqual(self.call("lab", "GET", "quick-notes")[0], 403)
+
+    def test_running_notes_carry_a_project_and_an_optional_sub_project(self):
+        from handoff import recall
+        a = self.add("ratul", subproject="  Sensor   rig ", text="Cable run measured at forty metres.", topics=[])[1]
+        b = self.add("pratyaksh", subproject="sensor RIG", text="Second cable measured.", topics=[])[1]
+        self.assertEqual((a["project"], a["subproject"], b["subproject"]), ("iris", "Sensor rig", "Sensor rig"))   # one spelling per sub-project
+        self.assertEqual(self.add("ratul", text="No sub-project here.", topics=[])[1]["subproject"], "")
+        self.assertEqual(self.ok("ratul", "GET", "quick-notes")["subprojects"], {"iris": ["Sensor rig"]})
+        self.assertIn(a["id"], recall.pick("sensor rig cable"))
+        self.assertIn("Sensor rig", [f[1] for f in self.ok("ratul", "GET", "item/" + a["id"])["facts"]])
+        self.assertIn("Sensor rig", (self.root / "notes" / "INDEX.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.add("ratul", project="not-a-project")[0], 400)
 
     def test_only_the_writer_or_the_c_suite_changes_a_note(self):
         nid = self.add("pratyaksh")[1]["id"]

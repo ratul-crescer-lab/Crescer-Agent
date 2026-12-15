@@ -97,7 +97,7 @@ Dates the agent understands: `today`, `tomorrow`, a weekday (`Friday`, `next Mon
 | **Index**, **Gaps** and **Log** (in Wiki) | Index: the wiki's index, one line per filed item, the same for everyone (chat reads this first). Gaps: questions nothing filed answers yet. Log: what happened, newest first, showing only what your level allows |
 | **Map** (from Wiki) | How meetings, action items, decisions, documents, projects, topics, people and connected folders link. Press a topic, project or person to focus on it |
 | **Bots** | Helpers that run on a timer, such as the meeting-notes bot. Each one is a `bots/<id>/BOT.md` file you can edit |
-| **Add data** | Drop files or a folder, browse a server folder, connect another server, or Google Drive |
+| **Add data** | Drop files or a folder, browse a server folder, connect another server, or Google Drive. Everyone from team member up also finds **Running notes** here |
 | **Connect** | Your own agent (Claude Code, Codex, Orca, Hermes), the AI that answers in chat, and message channels |
 | **Team** | Who is here, what they may see and do, sign-in links |
 
@@ -203,9 +203,9 @@ After Google Drive is connected, a C-suite member opens **Meetings** and presses
 
 Meeting notes in that folder (and its subfolders) are filed under that name, and under the project of the same name. They are not read a second time by the account-wide reader, so meetings do not mix. Only real meeting notes are taken; other files are counted and left alone. Removing the folder keeps what was already filed.
 
-### Quick notes
+### Notes: quick and running
 
-Under **Meetings**, then **Notes** (also in **Wiki**, then **Notes**), anyone from team member up can write something down for the record. Each note has a project and one to three approved tags, and can name the meeting it is about. The whole team can read it; its writer or the C-suite can change or delete it. Notes show up in the wiki index, search, chat, topic and project pages and the Map. Nothing is added automatically, and a note does not create action items.
+Anyone from team member up can write something down for the record, from **Add data** (**Running notes**, for notes that belong to no meeting), **Meetings** then **Notes**, or **Wiki** then **Notes**. It is one list, not separate areas. Each note has a project from the approved list and, if you like, a sub-project you type (earlier spellings are offered, so "Sensor rig" is not also "sensor-rig"). Topic tags are optional, and a note can name the meeting it is about. The whole team can read it; its writer or the C-suite can change or delete it. Notes show up in the wiki index, search, chat, topic and project pages and the Map. Nothing is added automatically, and a note does not create action items.
 
 ### Pre-meeting brief
 
@@ -255,7 +255,7 @@ cd app
 python -I -m unittest discover -s tests
 ```
 
-93 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, `log.md`, chat reading the index first, the gap list, filing answers, meeting folders, quick notes and the pre-meeting brief.
+94 checks, using a throwaway copy, a real local web server and stand-ins for every outside service. They cover access levels, chat and Undo, the action-items phrase with and without an AI, the read-only guard, notes waiting while the bot is off, hand edits surviving a save, the Map, `log.md`, chat reading the index first, the gap list, filing answers, meeting folders, quick notes and the pre-meeting brief.
 
 ---
 

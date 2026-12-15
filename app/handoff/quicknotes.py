@@ -1,5 +1,5 @@
-"""Quick notes: what a person writes down for the record, by hand. One file each in notes/, always readable by the whole team.
-Every note has a project and at least one approved tag, so it can be found and placed on the map; it may name the meeting it is about.
+"""Notes (quick notes and running notes): what a person writes down for the record, by hand. One file each in notes/, always readable by the whole team.
+Every note has a project (from the approved list) and may have a sub-project the writer types, topic tags and the meeting it is about.
 (Meeting notes that get turned into tasks are a different thing: see ingest.py.)"""
 from . import catalog, core, indexes, people as pp, tags
 from .store import dump_md, load_md, next_id
@@ -38,6 +38,15 @@ def meeting_names(p) -> list:
     return sorted(dict.fromkeys(names), key=str.lower)
 
 
+def subprojects(p) -> dict:
+    """The sub-projects already used, per project, so people pick the same spelling instead of making a new one."""
+    out = {}
+    for n in list_for(p):
+        if n.get("subproject"):
+            out.setdefault(n["project"], set()).add(n["subproject"])
+    return {k: sorted(v, key=str.lower) for k, v in out.items()}
+
+
 def _fields(by, d, old=None) -> dict:
     old = old or {}
     text = str(d.get("text", old.get("text", "")) or "").strip()
@@ -50,10 +59,10 @@ def _fields(by, d, old=None) -> dict:
     if not project:
         raise ValueError("choose the project this note belongs to")
     project = tags.check_project(project)
+    sub = " ".join(str(d.get("subproject", old.get("subproject", "")) or "").split())[:60]
+    sub = next((s for s in subprojects(by).get(project, []) if s.lower() == sub.lower()), sub)      # one spelling per sub-project
     chosen = d.get("topics", old.get("topics")) or tags.suggest_topics(f"{title} {text}")
-    if not chosen:
-        raise ValueError("choose at least one topic tag, so the note can be found later")
-    topics = tags.check_topics(list(dict.fromkeys(chosen)))[:3]
+    topics = tags.check_topics(list(dict.fromkeys(chosen)))[:3]                                      # may be empty: the project is the tag that matters
     meeting, series = str(d.get("meeting", old.get("meeting", "")) or ""), str(d.get("series", old.get("series", "")) or "")
     if meeting:
         m = next((m for m in catalog.meetings(by) if m["id"] == meeting), None)
@@ -63,7 +72,7 @@ def _fields(by, d, old=None) -> dict:
         series = m.get("series", "")
     elif series and series != old.get("series") and series not in meeting_names(by):
         raise ValueError("unknown meeting name")
-    return {"title": title, "project": project, "topics": topics, "meeting": meeting, "series": series, "text": text}
+    return {"title": title, "project": project, "subproject": sub, "topics": topics, "meeting": meeting, "series": series, "text": text}
 
 
 def _write(fm, text):

@@ -1,7 +1,8 @@
 // Knowledge: find anything, browse by topic, see how things connect, and the side sheet that opens any item.
 import {S, h, svg, api, enc, toast, run, copy, dialog, sheet, sure, field, pick, levels, topicPick, can, person, day, many, empty, md} from "./lib.js";
 import {head} from "./data.js";
-import {openTask, links, confirmDraft, replaceDecision, noteForm} from "./work.js";
+import {openTask, links, confirmDraft, replaceDecision} from "./work.js";
+import {editNote} from "./notes.js";
 import {mapLabels, placeNodes} from "./map-layout.js";
 
 const KIND = {card: "Document", meeting: "Meeting", task: "Task", decision: "Decision", "draft decision": "Draft decision", file: "File", note: "Note", problem: "Problem", method: "Method", tool: "Tool", client: "Client", project: "Project"};
@@ -21,9 +22,7 @@ export async function openItem(id) {
   if (S.me.clearance) acts.push(h("button.btn", {onclick: () => ask(it)}, "Ask about this"));
   if (it.where && !web) acts.push(h("button.btn", {onclick: () => copy(it.where)}, "Copy its location"));
   if (it.kind === "card" && (mine || can("manage_bots"))) acts.push(h("button.btn", {onclick: () => editCard(raw)}, "Change"));
-  if (it.kind === "note" && raw.mine) acts.push(h("button.btn", {onclick: run(async () => {
-    const [{meeting_names}, meetings] = await Promise.all([api("GET", "quick-notes"), api("GET", "meetings")]); noteForm(raw, meeting_names, meetings);
-  })}, "Change"), h("button.btn.bad", {onclick: () => sure("Delete this note?", it.title, "Delete", async () => { await api("DELETE", "quick-notes/" + it.id); S.refresh(); })}, "Delete"));
+  if (it.kind === "note" && raw.mine) acts.push(h("button.btn", {onclick: run(() => editNote(raw))}, "Change"), h("button.btn.bad", {onclick: () => sure("Delete this note?", it.title, "Delete", async () => { await api("DELETE", "quick-notes/" + it.id); S.refresh(); })}, "Delete"));
   const text = it.text?.trim(), body = (it.body || "").trim(), long = text && it.kind !== "file";
   sheet(it.title, h(".row", {}, h("span.pill", {}, KIND[it.kind] || it.kind), it.access && h("span.pill", {}, S.me.levels[it.access] || it.access), h("span.small.mute.mono", {}, it.id.includes(":") ? "" : it.id)),
     h(".row", {}, acts), h("dl.facts", {}, it.facts.filter(f => f[1]).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])), it.note && h("p.mute", {}, it.note.charAt(0).toUpperCase() + it.note.slice(1)),

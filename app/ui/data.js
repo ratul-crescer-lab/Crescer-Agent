@@ -1,5 +1,6 @@
 // Adding data: files, folders from this computer, folders on the server, folders on other servers, Google Drive.
 import {S, h, api, enc, icon, toast, run, command, copy, dialog, sheet, sure, field, levels, projects, pick, can, ago, many, empty} from "./lib.js";
+import {addNote} from "./notes.js";
 
 // What is worth reading as text. Anything else in a folder is only listed: name, size and date.
 const READ = /\.(txt|md|csv|json|pdf|docx|pptx|xlsx)$/i, HIDDEN = /(^|\/)(\.|~\$|node_modules\/|__pycache__\/)|(^|\/)(id_rsa|id_ed25519|credentials|secrets?|passwords?)(\.|$)|\.(pem|key|p12|pfx|kdbx|ppk)$/i;
@@ -179,9 +180,14 @@ function edit(s, done) {
       h("button.btn.bad", {style: "margin-left:auto", onclick: () => sure("Disconnect " + s.name + "?", "The agent forgets this folder. The folder and its files are not touched, and tasks already made from its notes stay.", "Disconnect", async () => { await api("DELETE", "sources/" + s.id); done(); })}, "Disconnect")));
 }
 
+// Not a place of its own: a note added here goes to the wiki's Notes with the other notes.
+const runningNotes = () => can("add_note") && h("section", {}, h("h2", {style: "margin-bottom:12px"}, "Write something down"),
+  h(".way", {}, h("div", {}, h("h3", {}, "Running notes"), h("p", {}, "Notes that belong to no meeting. Choose the project, and a sub-project if you like. The whole team reads them in the wiki, under Notes.")),
+    h(".row", {}, h("button.btn.go", {onclick: run(() => addNote({meeting: false}))}, "Add running notes"), h("button.btn", {onclick: () => S.go("wiki", "notes")}, "See the notes"))));
+
 export async function dataView() {
   const {sources, drive, places} = await api("GET", "sources"), boss = can("manage_bots"), lead = can("add_record"), again = () => S.refresh();
-  if (!lead) return h(".page", {}, head("Data", "Folders and files the agent can read."), h("p", {}, "Project leads and the C-suite add files and folders. Ask one of them, or ask in chat what is already here."), list(sources, again));
+  if (!lead) return h(".page", {}, head("Data", "Folders and files the agent can read."), h("p", {}, "Project leads and the C-suite add files and folders. Ask one of them, or ask in chat what is already here."), runningNotes(), list(sources, again));
   const lvl = levels("staff"), log = h(".list");
   const take = async (fs, folders = []) => {
     for (const f of fs) {
@@ -198,7 +204,7 @@ export async function dataView() {
   return h(".page", {}, head("Add data", "Hand the agent files, or point it at a folder. It reads, files and remembers. It never changes the original."),
     h("section.zone", {}, h("h2", {}, "Drop files or a folder anywhere on this page"), h("p.mute", {}, "Documents are filed and searchable. Gemini meeting notes become tasks and decisions."),
       h(".row", {style: "justify-content:center"}, h("button.btn.go", {onclick: () => chooseFiles(fs => take(fs))}, "Choose files"), h("button.btn", {onclick: () => chooseFolder(f => addFolder(f, again))}, "Choose a folder")), h("label.row.small", {}, "Visible to", h("span", {style: "width:170px"}, lvl))),
-    log, sources.length > 0 && h("section", {}, h("h2", {style: "margin-bottom:12px"}, "Connected"), list(sources, again)),
+    runningNotes(), log, sources.length > 0 && h("section", {}, h("h2", {style: "margin-bottom:12px"}, "Connected"), list(sources, again)),
     h("section", {}, h("h2", {style: "margin-bottom:12px"}, sources.length ? "Connect another folder" : "Keep a folder connected"),
       boss && h("div", {}, ...places.map(x => way("A folder on " + x.label, x.id === "here" ? "Click through to it, or paste its path. New files and notes are picked up by themselves." : "Reached over SSH with a key that can only list and read. New files and notes are picked up by themselves.",
         x.ready ? h("button.btn", {onclick: () => browseHost(again, x)}, "Browse") : h("span.mute.small", {}, "Needs a one-time setup. See the README, “Connecting servers”.")))),

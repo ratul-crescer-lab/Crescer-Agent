@@ -43,7 +43,7 @@ def _docs(p):
     for d in decisions.drafts_for(p):
         yield d["id"], "draft decision", d["title"], f"{' '.join(d.get('tags', []))} {d.get('project', '')} decision draft", d["body"], d["date"], "", "not confirmed yet"
     for n in quicknotes.list_for(p):
-        yield n["id"], "note", n["title"], f"{' '.join(n.get('topics', []))} {n.get('project', '')} {n.get('series', '')} {names.get(n.get('author'), '')} note", n["text"], n.get("date") or "", "", n["text"]
+        yield n["id"], "note", n["title"], f"{' '.join(n.get('topics', []))} {n.get('project', '')} {n.get('subproject', '')} {n.get('series', '')} {names.get(n.get('author'), '')} note", n["text"], n.get("date") or "", "", n["text"]
     for node, body in library.documents(p):
         yield node["id"], node["type"], node["label"], node["type"], body, "", "", ""
 
@@ -114,7 +114,7 @@ def item(p, iid):
         if iid.startswith("note-"):
             n = next((n for n in quicknotes.list_for(p) if n["id"] == iid), None)
             return n and {"id": iid, "kind": "note", "title": n["title"], "access": n["access"], "body": n["text"], "raw": n, "links": [x for x in [n.get("meeting")] if x],
-                          "facts": [["Project", n.get("project", "")], ["Tags", ", ".join(n.get("topics", []))], ["Meeting", n.get("series", "")],
+                          "facts": [["Project", n.get("project", "")], ["Sub-project", n.get("subproject", "")], ["Tags", ", ".join(n.get("topics", []))], ["Meeting", n.get("series", "")],
                                     ["Written by", names.get(n.get("author"), n.get("author", ""))], ["Date", n.get("date", "")]]}
         if iid.startswith("task-"):
             t = next((t for t in tk.list_for(p) if t["id"] == iid), None)

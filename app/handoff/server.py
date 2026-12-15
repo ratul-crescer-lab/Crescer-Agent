@@ -201,7 +201,7 @@ def _folder_remove(me, d, q, fid): return meeting_folders.remove(me, fid) or {"o
 @route("GET", "quick-notes")
 def _qn(me, d, q):
     _not_labeller(me)
-    return {"notes": quicknotes.list_for(me), "meeting_names": quicknotes.meeting_names(me)}
+    return {"notes": quicknotes.list_for(me), "meeting_names": quicknotes.meeting_names(me), "subprojects": quicknotes.subprojects(me)}
 
 
 @route("POST", "quick-notes")

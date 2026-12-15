@@ -80,12 +80,12 @@ project, topics, tasks_extracted: [task ids], decisions_drafted: [dr ids], inges
 ```
 Body: summary, then Achieved, Still open, Outside parties named (when the model is on). Never the transcript.
 
-### Quick note  (`notes/note-NNNN.md`)
+### Note  (`notes/note-NNNN.md`)
 ```yaml
-id, title, project, topics: [one to three approved tags], meeting: <mtg id or empty>, series: <meeting name or empty>,
+id, title, project, subproject: <free text, optional>, topics: [up to three approved tags, may be empty], meeting: <mtg id or empty>, series: <meeting name or empty>,
 date, author: <person id>, access: staff
 ```
-Body: the note as written. Added in the app by a member or above; changed or deleted by its author or the C-suite. Always staff level, so it cannot point at a meeting above that level.
+Body: the note as written. Quick notes name a meeting; running notes do not (added from **Add data** or the wiki's **Notes**). Added in the app by a member or above; changed or deleted by its author or the C-suite. Always staff level, so it cannot point at a meeting above that level.
 
 The pre-meeting brief (C-suite) is not stored: it is put together from the filed items each time it is opened, with no AI.
 

@@ -1,7 +1,7 @@
 // The published library. Search and project pages work before any librarian proposals are published.
 import {S, api, day, empty, enc, h, icon, md, run} from "./lib.js";
 import {head} from "./data.js";
-import {addNote, noteList} from "./work.js";
+import {addNote, noteList} from "./notes.js";
 
 const SHELVES = [
   ["project", "Projects"], ["problem", "Problems"], ["method", "Methods"],
@@ -100,8 +100,8 @@ export async function wikiView(arg) {
     navButton("index", "Index"), navButton("notes", "Notes"), navButton("gaps", "Gaps"), navButton("log", "Log"));
   const shelfPages = shelf && pages.filter(page => page.kind === shelf[0]);
   const content = arg === "index" ? indexView(await api("GET", "index"))
-    : arg === "notes" ? h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "Notes"), S.me.can.includes("add_note") && h("button.btn", {onclick: run(addNote)}, "Add a note")),
-      h("p.mute", {}, "Quick notes the team wrote for the record."), noteList((await api("GET", "quick-notes")).notes))
+    : arg === "notes" ? h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "Notes"), S.me.can.includes("add_note") && h("button.btn", {onclick: run(() => addNote({meeting: false}))}, "Add running notes")),
+      h("p.mute", {}, "Notes the team wrote for the record, by project and sub-project. Quick notes about a meeting are here too."), noteList((await api("GET", "quick-notes")).notes))
     : arg === "gaps" ? gapsView(await api("GET", "gaps"))
     : arg === "log" ? logView(await api("GET", "log"))
     : selected ? article(await api("GET", "wiki/" + enc(selected.id)))

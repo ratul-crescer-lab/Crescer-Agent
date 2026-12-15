@@ -66,9 +66,9 @@ def rebuild(kind: str) -> None:
                       lambda f: f["id"])
         _write(v / "knowledge" / "cards", "Cards", lines, "| id | type | project | topics | owner | title |\n|---|---|---|---|---|---|\n")
     elif kind == "notes":
-        lines = _scan(v / "notes", "note-*.md", lambda f, b: f"| {_cells(f['id'], f.get('date') or '', f.get('project', ''), ', '.join(f.get('topics', [])), f.get('series', ''), f['title'])} |",
+        lines = _scan(v / "notes", "note-*.md", lambda f, b: f"| {_cells(f['id'], f.get('date') or '', f.get('project', ''), f.get('subproject', ''), ', '.join(f.get('topics', [])), f.get('series', ''), f['title'])} |",
                       lambda f: (str(f.get("date") or ""), f["id"]))
-        _write(v / "notes", "Notes", lines, "| id | date | project | topics | meeting | title |\n|---|---|---|---|---|---|\n")
+        _write(v / "notes", "Notes", lines, "| id | date | project | sub-project | topics | meeting | title |\n|---|---|---|---|---|---|---|\n")
     elif kind == "topics":
         _topics(v)
     else:

@@ -2,6 +2,7 @@
 import {S, h, icon, api, toast, run, copy, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md} from "./lib.js";
 import {head} from "./data.js";
 import {pasteNote} from "./chat.js";
+import {addNote, noteList} from "./notes.js";
 
 const COLS = [["unassigned", "No owner"], ["open", "To do"], ["in-progress", "In progress"], ["blocked", "Blocked"], ["done", "Done"]];
 const NAMES = {...Object.fromEntries(COLS), dropped: "Dropped"}, rank = id => ({labeller: 0, member: 1, lead: 2, "c-suite": 3})[S.me.people.find(p => p.id === id)?.tier] ?? -1;
@@ -91,43 +92,10 @@ const history = it => it.history?.length > 0 && h("details", {}, h("summary", {}
 const meetingTabs = at => h(".tabs", {role: "tablist"}, [["", "Meetings"], ["notes", "Notes"], ...(can("brief") ? [["brief", "Pre-meeting brief"]] : [])]
   .map(([id, name]) => h("button" + (id === at ? ".on" : ""), {role: "tab", "aria-selected": String(id === at), onclick: () => S.go("meetings", id)}, name)));
 
-// Quick notes: written by hand for the record, read by the whole team. The wiki's Notes shelf uses the same form and list.
-export function noteForm(note, names, meetings) {
-  const title = h("input", {value: note?.title || "", placeholder: "Left empty, the first line is used", maxlength: "90"}), text = h("textarea", {value: note?.text || "", style: "min-height:130px", maxlength: "5000"});
-  const proj = pick([["", "Choose a project"], ...S.me.projects], note?.project || ""), tags = topicPick(note?.topics || []);
-  const about = pick([["", "No particular meeting"], ...names.map(n => ["s:" + n, n + " (meeting)"]), ...meetings.filter(m => ["all", "staff"].includes(m.access)).slice(0, 40).map(m => ["m:" + m.id, `${m.title}, ${day(m.date) || "no date"}`])], note?.meeting ? "m:" + note.meeting : note?.series ? "s:" + note.series : "");
-  const d = dialog(note ? "Change this note" : "Add a note", h("p.mute", {}, "For the record. Everyone on the team can read it."), field("Note", text), field("Title", title),
-    h(".row", {style: "align-items:end"}, h(".grow", {}, field("Project", proj)), h(".grow", {}, field("About which meeting", about))),
-    h("div", {}, h("b.small", {}, "Topic tags"), tags, h("small.mute", {}, "Choose up to three. With none chosen, they are picked from the words in the note.")),
-    h(".row", {}, h("button.btn.go", {onclick: run(async () => {
-      const k = about.value.slice(0, 1), v = about.value.slice(2);
-      await api(note ? "PATCH" : "POST", note ? "quick-notes/" + note.id : "quick-notes", {title: title.value, text: text.value, project: proj.value, topics: tags.values(), meeting: k === "m" ? v : "", series: k === "s" ? v : ""});
-      d.close(); toast("Saved"); S.refresh();
-    })}, "Save"), h("button.btn", {onclick: () => d.close()}, "Cancel")));
-}
-
-export async function addNote() {
-  const [{meeting_names}, meetings] = await Promise.all([api("GET", "quick-notes"), api("GET", "meetings")]);
-  noteForm(null, meeting_names, meetings);
-}
-
-export function noteList(notes) {
-  const q = h("input", {placeholder: "Filter by words, tag or person", "aria-label": "Filter notes"}), proj = pick([["", "All projects"], ...S.me.projects], "", {"aria-label": "Project", style: "width:auto"}), out = h("div");
-  const draw = () => {
-    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = notes.filter(n => (!proj.value || n.project === proj.value) && w.every(x => [n.title, n.text, n.series, ...n.topics, person(n.author)].join(" ").toLowerCase().includes(x)));
-    out.replaceChildren(...hit.slice(0, 200).map(n => h("button.item", {onclick: () => S.openItem(n.id)}, h("div", {}, h(".row", {}, h("b", {}, n.title), n.series && h("span.pill.act", {}, n.series)),
-      h("p", {}, n.text.length > 180 ? n.text.slice(0, 177) + "..." : n.text), h("p.small", {}, `${person(n.author)}, ${day(n.date)}`)),
-      h(".row", {}, h("span.pill", {}, n.project), n.topics.map(t => h("span.pill", {}, t))))));
-    if (!hit.length) out.replaceChildren(empty(notes.length ? "No note matches that." : "No notes yet. Add one to keep something on record."));
-  };
-  q.oninput = proj.onchange = draw; draw();
-  return h("div", {}, notes.length > 0 && h(".row", {style: "margin-bottom:8px"}, h(".grow", {}, q), proj), out);
-}
-
 async function notesTab() {
   const {notes} = await api("GET", "quick-notes");
   return h(".page", {}, head("Meetings", "Quick notes for the record. Written by hand, read by the whole team, filed by project and tag.",
-    can("add_note") && h("button.btn.go", {onclick: run(addNote)}, "Add a note")), meetingTabs("notes"), noteList(notes));
+    can("add_note") && h("button.btn.go", {onclick: run(() => addNote({meeting: true}))}, "Add a note")), meetingTabs("notes"), noteList(notes));
 }
 
 // The short version the C-suite reads before a meeting. Every line is a filed item that can be opened.

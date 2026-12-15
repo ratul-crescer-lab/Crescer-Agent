@@ -8,13 +8,13 @@
 - **If someone asks…**
   - *Can the app use these yet?* No. For now this is a list; wiring skills into the chat and bots comes later.
   - *Who adds a skill?* A lead or the C-suite, by adding a folder and a row below.
-  - *Are the drawing tools installed?* Not in this folder. The draw skill names them and where they come from.
+  - *Are the drawing tools installed?* On the company server, in `Agent_Aux_Files` (not in this folder). The draw skill says how to run them.
 
 ## The directory
 
 | id | What it does | Use it when | Needs | State |
 |---|---|---|---|---|
-| [draw](draw/SKILL.md) | Makes a diagram, flow or one-page visual explanation | Something is easier to see than to read | Archify or diagram-design (not installed here yet) | Listed; tools not installed |
+| [draw](draw/SKILL.md) | Makes a diagram, flow or one-page visual explanation | Something is easier to see than to read | Archify and diagram-design, installed in `Agent_Aux_Files` on the server | Ready for an agent on the server; the chat does not run it yet |
 | [report](report/SKILL.md) | Writes a report for people outside the team, in a fixed shape | A write-up is going to the CEO, the board or a client | A Word (.docx) writer | Listed; not used by the app yet |
 
 Wanted later (no folder yet): **deck** (make a presentation), **meeting summary** (a short summary of one meeting note for people who were not there).
@@ -22,7 +22,7 @@ Wanted later (no folder yet): **deck** (make a presentation), **meeting summary*
 ## Rules
 - One folder per skill: `skills/<id>/SKILL.md`, plus any reference files it reads. The procedure lives here, not in a tool's own settings, so every agent can read it. (`.claude/skills/` only holds short wrappers for Claude Code that point here.)
 - A skill describes how to do a job. It never widens what a person or bot may see or do: `ACCESS.md` and `ACTIONS.md` still decide that.
-- Third-party tools a skill uses are named with their source and licence, and are installed only after someone approves it.
+- Third-party tools a skill uses are named with their source and licence, and are installed only after someone approves it, in a folder called `Agent_Aux_Files` outside this folder, so the agent's own files stay plain Markdown.
 - Add a row to the table above in the same change that adds the folder.
 
 ## SKILL.md header
