@@ -3,7 +3,7 @@ The AI asks for an action by replying with {"action": name, "args": {...}}; that
 Chats are private to the person, stored in the app's data (never in the folder), and act with exactly that person's permissions.
 Rules the AI gets: workflows/chat/CONTEXT.md. What it can do: actions.py."""
 import json, re, threading, time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import actions, bots, catalog, core, decisions, directory, engines, gaps, indexes, people as pp, recall, search, sources, tags, tasks as tk
@@ -520,7 +520,8 @@ def home(by) -> dict:
     today, ts = date.today().isoformat(), tk.list_for(by)
     live = [t for t in ts if t["status"] not in ("done", "dropped")]
     needs = []
-    waiting = needs_you(by)
+    since = (date.today() - timedelta(days=30)).isoformat()            # the same month the Needs you screen starts on
+    waiting = [x for x in needs_you(by) if not x.get("date") or x["date"] >= since]
     if waiting:
         needs.append({"text": f"{len(waiting)} thing{'s' * (len(waiting) != 1)} waiting for you to confirm or check", "go": "needs"})
     mine = [t for t in live if t["owner"] == by["id"] and t.get("due") and t["due"] < today]
@@ -545,12 +546,12 @@ def needs_you(by) -> list:
     out = []
     for d in decisions.drafts_for(by):
         if decisions.may_confirm(by, d):
-            out.append({"kind": "decision", "id": d["id"], "title": d["title"], "mine": d.get("decided_by") in (by["id"], by["name"]),
+            out.append({"kind": "decision", "id": d["id"], "date": d.get("date", ""), "title": d["title"], "mine": d.get("decided_by") in (by["id"], by["name"]),
                         "why": "A decision to confirm" + (f". Decided by {d['decided_by']}" if d.get("decided_by") else ". Nobody was named as the decider") + (f", from {d['source']}" if d.get("source") else ""), "draft": d})
     lead = pp.clearance(by) >= core.TIERS["lead"]
     for t in tk.list_for(by):
         if t.get("review") in ("pending", "needs-review") and t["status"] not in ("done", "dropped") and (t["owner"] == by["id"] or (lead and t["owner"] == "unassigned")):
-            out.append({"kind": "task", "id": t["id"], "title": t["title"], "mine": t["owner"] == by["id"], "why": (t.get("review_reason") or "Check the owner, date and topic").rstrip(".").capitalize(),
+            out.append({"kind": "task", "id": t["id"], "date": max((x.get("date") or "" for x in t.get("history", [])), default=""), "title": t["title"], "mine": t["owner"] == by["id"], "why": (t.get("review_reason") or "Check the owner, date and topic").rstrip(".").capitalize(),
                         "quote": (t.get("source") or {}).get("quote", "")})
     if lead:
         from . import librarian

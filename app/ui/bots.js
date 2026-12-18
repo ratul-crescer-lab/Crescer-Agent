@@ -1,5 +1,5 @@
 // Bots: a name, a job, how it behaves, which AI it uses, and when it runs.
-import {S, h, api, enc, toast, run, dialog, sheet, sure, field, pick, levels, can, ago, empty, md} from "./lib.js";
+import {S, h, api, enc, toast, run, dialog, sheet, sure, field, pick, levels, can, ago, empty, md, when} from "./lib.js";
 import {head} from "./data.js";
 
 // Starting points. Pressing one fills the form, and everything can be changed.
@@ -22,7 +22,7 @@ function whenPick(spec = "") {
   const draw = () => {
     time.hidden = !["weekday", "day", ...DAYS].includes(kind.value); hours.hidden = kind.value !== "hours"; own.hidden = kind.value !== "own"; for (const x of [time, hours, own]) x.style.width = "auto";
     clearTimeout(wait); if (!spec2()) return said.textContent = "";
-    wait = setTimeout(async () => { try { const r = await api("GET", "schedule?spec=" + enc(spec2())); said.textContent = r.next[0] ? "Next: " + new Date(r.next[0]).toLocaleString(undefined, {weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"}) : "That time has passed"; } catch (e) { said.textContent = e.message; } }, 250);
+    wait = setTimeout(async () => { try { const r = await api("GET", "schedule?spec=" + enc(spec2())); said.textContent = r.next[0] ? "Next: " + when(r.next[0], "", {weekday: "long", month: "long"}) : "That time has passed"; } catch (e) { said.textContent = e.message; } }, 250);
   };
   for (const x of [kind, time, hours, own]) x.addEventListener("input", draw); draw();
   return Object.assign(el, {spec: spec2});

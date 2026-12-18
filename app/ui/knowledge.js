@@ -1,7 +1,7 @@
 // Knowledge: find anything, browse by topic, see how things connect, and the side sheet that opens any item.
 import {S, h, svg, api, enc, toast, run, copy, dialog, sheet, sure, field, pick, levels, topicPick, can, person, day, many, empty, md} from "./lib.js";
 import {head} from "./data.js";
-import {openTask, links, confirmDraft, replaceDecision} from "./work.js";
+import {openTask, links, confirmDraft, replaceDecision, whatWasSaid} from "./work.js";
 import {editNote} from "./notes.js";
 import {mapLabels, placeNodes} from "./map-layout.js";
 
@@ -26,8 +26,12 @@ export async function openItem(id) {
   const text = it.text?.trim(), body = (it.body || "").trim(), long = text && it.kind !== "file";
   sheet(it.title, h(".row", {}, h("span.pill", {}, KIND[it.kind] || it.kind), it.access && h("span.pill", {}, S.me.levels[it.access] || it.access), h("span.small.mute.mono", {}, it.id.includes(":") ? "" : it.id)),
     h(".row", {}, acts), h("dl.facts", {}, it.facts.filter(f => f[1]).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])), it.note && h("p.mute", {}, it.note.charAt(0).toUpperCase() + it.note.slice(1)),
-    body && !(long && /How it starts/.test(body)) && h(".doc", {}, md(body)), long && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "What it says"), h(".doc", {}, md(text))), links(it));
+    body && !(long && /How it starts/.test(body)) && h(".doc", {}, md(body)), discussed(it.discussed, it.id), long && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "What it says"), h(".doc", {}, md(text))), links(it));
 }
+
+// A meeting's Details, one line per topic: the opening sentence shows, the rest opens on request. Quoted from the note.
+const discussed = (list, mid) => list?.length > 0 && h("section", {}, h("h3", {style: "margin-bottom:6px"}, "What was discussed"),
+  list.map(d => h("details.topic", {}, h("summary", {}, h("b", {}, d.topic), h("span.small", {}, " " + d.lead)), d.text.length > d.lead.length + 3 && h("p.small", {}, d.text), d.stamps?.length > 0 && whatWasSaid(mid, d.stamps))));
 
 async function download(id) {
   const r = await fetch("/api/file/" + enc(id), {headers: {"X-Key": S.key}});

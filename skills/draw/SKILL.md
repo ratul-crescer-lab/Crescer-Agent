@@ -11,7 +11,7 @@ added: "2026-12-12"
 
 # Draw
 
-**Installed on the company server**, in a folder called `Agent_Aux_Files` (beside the agent's scripts and outputs), not in this folder. Its `README.md` lists every tool, version and source, and `env.sh` puts them on the path: run `. Agent_Aux_Files/env.sh` first. The app's chat does not understand `DRAW:` yet; today an agent (Claude Code or Codex opened on the server) follows this file.
+**Installed on the company server**, in a folder called `Agent_Aux_Files` (beside `app/` in the agent's server folder), not in the knowledge folder. Its `README.md` lists every tool, version and source, and `env.sh` puts them on the path: run `. Agent_Aux_Files/env.sh` first. The app's chat does not understand `DRAW:` yet; today an agent (Claude Code or Codex opened on the server) follows this file.
 
 ## The keyword
 A message that starts with `DRAW:` is a diagram request. Make one; do not ask whether a diagram is wanted.

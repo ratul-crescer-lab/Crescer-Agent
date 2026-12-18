@@ -104,15 +104,42 @@ export function topicPick(chosen = []) {
 export const can = what => S.me.can.includes(what);
 export const person = id => S.me.people.find(p => p.id === id)?.name || (id === "unassigned" || !id ? "Nobody yet" : id);
 export const face = (id, small) => h("span.face" + (small ? ".s" : ""), {title: person(id)}, id && id !== "unassigned" ? person(id).slice(0, 2) : "?");
+// A saved time is the server's wall clock. Without its offset a browser elsewhere reads it as its own and is hours out.
+export const at = iso => new Date(/T[\d:.]+$/.test(iso) ? iso + (S.me?.utc_offset || "") : iso);
+// The time zone in someone's profile, else this browser's. A name the browser does not know falls back to the browser's own.
+export const zone = id => {
+  const z = (id ? S.me.people.find(p => p.id === id) : S.me?.person)?.timezone;
+  try { return z ? (new Intl.DateTimeFormat(undefined, {timeZone: z}), z) : undefined; } catch { return undefined; }
+};
+// A moment, as a clock in the reader's own time zone shows it ("17 Dec, 9:42 pm IST"), or in person `id`'s zone.
+export const when = (iso, id, opts = {}) => iso ? at(iso).toLocaleString(undefined, {day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: zone(id), timeZoneName: "short", ...opts}) : "";
 export const ago = iso => {
   if (!iso) return "";
-  const d = new Date(iso), s = (Date.now() - d) / 1000;
-  return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : d.toLocaleDateString(undefined, {day: "numeric", month: "short"});
+  const d = at(iso), s = (Date.now() - d) / 1000;
+  return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : d.toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone: zone()});
 };
 export const day = iso => iso ? new Date(iso + "T12:00").toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short"}) : "";
 export const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 export const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 export const empty = (text, ...kids) => h(".stack.tight", {style: "padding:26px 0;justify-items:start"}, h("p.mute", {}, text), ...kids);
+
+// ---- how far back the action items and Needs you look. Kept on this computer, one choice for both ----
+const RANGES = [["14", "Last 2 weeks"], ["30", "Last month"], ["90", "Last 3 months"], ["all", "All time"], ["custom", "Date range"]];
+const range = () => { try { return {r: "30", ...JSON.parse(localStorage.getItem("crescer-range"))}; } catch { return {r: "30"}; } };
+const daysBefore = n => new Date(Date.parse(today()) - n * 864e5).toISOString().slice(0, 10);
+// Something with no date is always shown. Work that is not yet due stays, however old it is, unless exact dates were picked.
+export function inRange(date, due) {
+  const {r, from, to} = range();
+  if (r === "all") return true;
+  if (r === "custom") return !date || (!from || date >= from) && (!to || date <= to);
+  return !date || date >= daysBefore(Number(r)) || !!due && due >= today();
+}
+export function rangePick(changed) {
+  const now = range(), keep = more => { try { localStorage.setItem("crescer-range", JSON.stringify({...range(), ...more})); } catch {} changed(); };
+  const date = (key, label) => h("input", {type: "date", value: now[key] || "", "aria-label": label, style: "width:auto", onchange: e => keep({[key]: e.target.value})});
+  return h(".row", {}, pick(RANGES, now.r, {"aria-label": "Period", style: "width:auto", onchange: e => keep({r: e.target.value})}),
+    now.r === "custom" && [date("from", "From date"), h("span.mute", {}, "to"), date("to", "To date")]);
+}
 
 // ---- text with light formatting: paragraphs, lists, bold, code, tables, links, and [ids] that open the item ----
 const TOKEN = /\[(src-\d+:[^\]\n]{1,400}|(?:problem|method|tool|client|project):[a-z0-9]+(?:-[a-z0-9]+)*|(?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans|note)-\d{4}|D-\d{3,}|src-\d+)\]|\b((?:task|mtg|dr|doc|exp|dst|rpt|cod|oth|ans|note)-\d{4}|D-\d{3,})\b|\*\*(.+?)\*\*|`([^`\n]+)`|(https?:\/\/[^\s)<>\]]+)/g;

@@ -7,7 +7,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 ROOT_SRC = Path(os.environ.get("HANDOFF_RULES") or APP.parent)      # where the rule files are; on Ninja they live in another folder
 sys.path.insert(0, str(APP))
-COPY = ["workflows", "knowledge/tags.md", "knowledge/locations.md", "ACCESS.md", "CLAUDE.md", "CONTEXT.md"]
+COPY = ["workflows", "knowledge/meetings.md", "knowledge/names.md", "knowledge/projects.md", "knowledge/tags.md", "knowledge/locations.md", "ACCESS.md", "CLAUDE.md", "CONTEXT.md"]
 
 
 def fresh():
@@ -17,6 +17,9 @@ def fresh():
         src, dst = ROOT_SRC / c, tmp / "root" / c
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src, dst) if src.is_dir() else shutil.copy(src, dst)
+    # WHY: these files fill up with real decisions (names judged, dates set, projects re-filed); the checks use fixed copies, not the live ones
+    for f in (Path(__file__).parent / "fixtures").rglob("*.md"):
+        shutil.copy(f, tmp / "root" / f.relative_to(Path(__file__).parent / "fixtures"))
     os.environ.update(HANDOFF_ROOT=str(tmp / "root"), HANDOFF_DATA=str(tmp / "data"), HANDOFF_SEED_SAMPLES="1")
     return tmp
 

@@ -6,7 +6,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Claude_directories/Scripts/handoff-agent/app
+WorkingDirectory=%h/Crescer-Agent/app
 ExecStart=%h/.venvs/claude_works/bin/python -m handoff.server --bind ${HANDOFF_BIND} --port ${HANDOFF_PORT}
 EnvironmentFile=%h/.config/handoff/env
 Restart=on-failure

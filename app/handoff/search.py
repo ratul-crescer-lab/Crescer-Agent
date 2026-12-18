@@ -2,7 +2,7 @@
 No AI and no index to maintain: it reads the files. Every result is checked against what the person may see before it is scored."""
 import math, re
 
-from . import catalog, core, decisions, library, people as pp, quicknotes, sources, tasks as tk
+from . import catalog, context, core, decisions, library, people as pp, quicknotes, sources, tasks as tk
 
 WORD = re.compile(r"[a-z0-9]+")
 STOP = set("a an the to of for and or in on at by with from is are was were be been it its this that these those we i you me my our your us what which who whom where when how why do does did can could should "
@@ -120,12 +120,14 @@ def item(p, iid):
             t = next((t for t in tk.list_for(p) if t["id"] == iid), None)
             return t and {"id": iid, "kind": "task", "title": t["title"], "access": t["access"], "raw": t, "body": t.get("description") or t.get("quote", ""),
                           "facts": [["Owner", names.get(t["owner"], "nobody yet")], ["Status", t["status"]], ["Due", t.get("due") or t.get("due_text") or "not stated"], ["Project", t.get("project") or "none"],
-                                    ["From", t["source"].get("meeting") or "added by hand"]], "links": [x for x in [t["source"].get("meeting")] if x] + t.get("related_decisions", []), "history": t.get("history", [])}
+                                    ["From", t["source"].get("meeting") or "added by hand"]], "links": [x for x in [t["source"].get("meeting")] if x] + t.get("related_decisions", []), "history": t.get("history", []),
+                          "context": context.for_task(p, t)}
         if iid.startswith("mtg-"):
             m = next((m for m in catalog.meetings(p) if m["id"] == iid), None)
             return m and {"id": iid, "kind": "meeting", "title": m["title"], "access": m["access"], "body": m.get("summary", ""), "where": m.get("notes_link", ""),
                           "facts": [["Date", m.get("date") or "not stated"], ["People", ", ".join(names.get(a, a) for a in m.get("attendees", [])) or "not stated"], ["Project", m.get("project") or "none"],
-                                    ["Topics", ", ".join(m.get("topics", [])) or "none"]], "links": m.get("tasks_extracted", []) + m.get("decisions_drafted", []) + [n["id"] for n in quicknotes.list_for(p) if n.get("meeting") == iid]}
+                                    ["Topics", ", ".join(m.get("topics", [])) or "none"]], "links": m.get("tasks_extracted", []) + m.get("decisions_drafted", []) + [n["id"] for n in quicknotes.list_for(p) if n.get("meeting") == iid],
+                          "discussed": context.discussed(p, iid)}
         if iid.startswith("D-"):
             d = next((d for d in decisions.list_for(p) if d["id"] == iid), None)
             return d and {"id": iid, "kind": "decision", "title": d["title"], "access": d["access"], "facts": [["Status", d["status"]], ["Date", d["date"]], ["Decided by", d["decided_by"]], ["Project", d["project"]], ["Tags", ", ".join(d["tags"])]],

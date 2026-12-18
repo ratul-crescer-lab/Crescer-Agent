@@ -3,7 +3,7 @@
 # One process: web server + scheduler inside it.   ./run.sh start | stop | status | test | install-service | uninstall-service
 set -u
 APP="$(cd "$(dirname "$0")" && pwd)"
-OUT="${HANDOFF_OUT:-$HOME/Claude_directories/Outputs/handoff-agent}"
+OUT="${HANDOFF_OUT:-$(dirname "$APP")/live}"
 # This machine's own settings (the private address to listen on) live in $OUT/handoff.env, never in the code:
 #   HANDOFF_BIND=<tailscale-ip>
 # shellcheck disable=SC1091

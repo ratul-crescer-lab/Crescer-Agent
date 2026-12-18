@@ -1,11 +1,21 @@
 # Librarian
 
-The librarian reads a filed meeting or document and proposes what the library should remember. A lead or executive checks the source and the proposed relationships in Needs you.
+The librarian reads a filed meeting or document and proposes what the library should remember. A link between two pages that already exist is published at once. Anything that would make a new page waits for a lead or executive in Needs you.
 
-1. Check the newest unread revisions of meetings and document cards visible to the bot. Send excerpts to a company or private-network model. Leave Gemini transcripts out.
+## Settings
+
+The app reads this line.
+
+- publish_without_asking: yes
+
+Every publish is listed in the Wiki's Publish history, where the C-suite can undo it.
+
+## Steps
+
+1. Check the newest unread revisions of meetings and document cards visible to the bot: three per timed run, every unread one when someone presses Ingest. Send excerpts to a company or private-network model. Leave Gemini transcripts out.
 2. Ask for a few typed relationships. Prefer a known entity ID. Use an exact source phrase as the name for a new entity.
 3. Check each quotation against the supplied text. Reject unsupported link types and links whose named endpoints do not appear in the quotation. The reviewer checks whether the sentence supports the proposed relationship.
-4. Save one proposal per source revision. A second run skips checked revisions. If a source changes or is restricted, a pending proposal for the old revision becomes unavailable.
+4. Publish the links whose two ends are already pages (when `publish_without_asking` is yes). Save the rest as one proposal per source revision. A second run skips checked revisions. If a source changes or is restricted, a pending proposal for the old revision becomes unavailable.
 5. On approval, create missing pages and append links to the existing Markdown. Keep the page's title and body. Store the link on a page that can hold the evidence at its access level. Use Undo from the approval notification if needed.
 6. Use controlled reviewer reasons and recent validation failures as corrections in later runs. If every candidate fails validation, make one repair attempt with the failure categories. Only fixed guidance goes into the prompt. Rejected quotes and reviewer identities stay out of it.
 

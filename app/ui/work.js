@@ -1,8 +1,9 @@
 // Board, meetings and decisions.
-import {S, h, icon, api, toast, run, copy, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md} from "./lib.js";
+import {S, h, icon, api, toast, run, copy, dialog, sheet, sure, field, pick, levels, projects, topicPick, can, person, face, ago, day, today, many, empty, md, inRange, rangePick} from "./lib.js";
 import {head} from "./data.js";
 import {pasteNote} from "./chat.js";
 import {addNote, noteList} from "./notes.js";
+import {ingestButton} from "./projects.js";
 
 const COLS = [["unassigned", "No owner"], ["open", "To do"], ["in-progress", "In progress"], ["blocked", "Blocked"], ["done", "Done"]];
 const NAMES = {...Object.fromEntries(COLS), dropped: "Dropped"}, rank = id => ({labeller: 0, member: 1, lead: 2, "c-suite": 3})[S.me.people.find(p => p.id === id)?.tier] ?? -1;
@@ -14,6 +15,8 @@ const runs = t => can("update_task_any") || can("update_task_down") && (t.owner 
 let seen = {who: "", project: ""};
 
 // ---- board ----
+// A task is as recent as the last meeting or change that touched it.
+const touched = t => (t.history || []).map(x => x.date || "").sort().at(-1) || "";
 export async function boardView() {
   const tasks = await api("GET", "tasks"), now = today(), worker = S.me.person.tier === "labeller";
   const board = h(".board"), overview = h(".small.mute", {"aria-live": "polite"}), blank = h("div");
@@ -38,13 +41,15 @@ export async function boardView() {
   }
   function draw() {
     seen = {who: who.value, project: proj.value};
-    const show = tasks.filter(t => t.status !== "dropped" && (!who.value || t.owner === who.value) && (!proj.value || t.project === proj.value));
-    overview.textContent = show.length && !worker ? `${show.filter(t => t.status !== "done").length} open · ${show.filter(t => t.source?.meeting).length} from meetings` : "";
+    const all = tasks.filter(t => t.status !== "dropped" && (!who.value || t.owner === who.value) && (!proj.value || t.project === proj.value));
+    const show = all.filter(t => inRange(touched(t), t.due)), older = all.length - show.length;
+    overview.textContent = [show.length && !worker && `${show.filter(t => t.status !== "done").length} open`, show.length && !worker && `${show.filter(t => t.source?.meeting).length} from meetings`,
+      older && `${older.toLocaleString()} outside this period`].filter(Boolean).join(" · ");
     board.hidden = !show.length;
     blank.replaceChildren();
     if (!show.length) {
       const filtered = !!(who.value || proj.value);
-      blank.append(empty(filtered ? "No action items match these filters." : worker ? "No tasks have been assigned to you yet." : "No action items are visible to you yet.",
+      blank.append(empty(older ? "No action items in this period. Choose a longer one to see older items." : filtered ? "No action items match these filters." : worker ? "No tasks have been assigned to you yet." : "No action items are visible to you yet.",
         filtered ? h("button.btn", {onclick: () => { who.value = proj.value = ""; draw(); }}, "Clear filters")
           : can("add_meeting") && h("button.btn", {onclick: () => pasteNote()}, "Paste a meeting note")));
       return;
@@ -63,7 +68,7 @@ export async function boardView() {
   const add = !worker && h("form.row", {onsubmit: run(async () => { tasks.push(await api("POST", "tasks", {title: title.value, owner: owner.value, due: due.value || null, project: proj.value})); title.value = due.value = ""; draw(); title.focus(); })}, h(".grow", {style: "min-width:240px"}, title), owner, due, h("button.btn.go", {type: "submit"}, "Add"));
   return h(".page.wide", {}, head(worker ? "My tasks" : "Action items",
     worker ? "Open a task to change its status." : "Track assignments from meeting notes and tasks added by the team.",
-    !worker && h(".row", {}, who, proj)), add, overview, blank, board);
+    h(".row", {}, !worker && [who, proj])), add, h(".row", {}, rangePick(S.refresh), overview), blank, board);
 }
 
 export function openTask(it) {
@@ -80,10 +85,36 @@ export function openTask(it) {
     if (Object.keys(d).length) { await api("PATCH", "tasks/" + t.id, d); toast("Saved"); }
     el.close(); S.refresh();
   });
-  const el = sheet(boss ? "Task" : t.title, boss && title, h(".row", {style: "align-items:end"}, h(".grow", {}, field("Status", status)), boss && h(".grow", {}, field("Owner", owner))), boss && h(".row", {style: "align-items:end"}, h(".grow", {}, field("Due", due)), h(".grow", {}, field("Project", proj))),
-    !boss && h("p.mute", {}, `${person(t.owner)}${t.due ? ", due " + day(t.due) : ""}`), boss && S.me.topics.length > 0 && h("div", {}, h("b.small", {}, "Topics"), topics), lvl && field("Who can see it", lvl),
-    (boss || mine) && field("Note", note), (boss || mine) && h(".row", {}, h("button.btn.go", {onclick: save}, "Save"), can("delete") && h("button.btn.bad", {style: "margin-left:auto", onclick: () => sure("Delete this task?", t.title, "Delete", async () => { await api("DELETE", "tasks/" + t.id); S.refresh(); })}, "Delete")),
-    it.body && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "From the notes"), h(".doc", {}, md(it.body))), links(it), history(it));
+  // What the task is comes first: its description, or else the sentence it was taken from. Notes people added follow that sentence.
+  const [first = "", ...added] = (t.quote || "").split(/\n\s*\n/), quoted = first.startsWith("Source quote:");
+  let about = t.description || (quoted ? first.slice(13).trim().replace(/^\[[^\]]*\]\s*/, "") : "");
+  if (about.startsWith(t.title + ":")) about = about.slice(t.title.length + 1).trim();
+  const written = (quoted ? added : [first, ...added]).join("\n\n").trim();
+  const from = it.links?.find(l => l.id === t.source?.meeting), others = it.links?.filter(l => l !== from) || [];
+  // Pyramid order: what to do, then where it belongs, then the discussion it came from, quoted from the note and folded away.
+  const ctx = it.context, where = [t.project && h("span.pill", {}, t.project), from && h("span", {}, "From ", h("button.link", {type: "button", onclick: () => S.openItem(from.id)}, from.title))];
+  const el = sheet(boss ? "Task" : t.title, boss && title,
+    about && about.replace(/\.$/, "") !== t.title.replace(/\.$/, "") && h("p", {}, about),
+    (t.project || from) && h(".row.small.mute", {}, where),
+    ctx && h(".context", {}, h("b.small", {}, "Background: " + ctx.topic), h("p.small", {}, ctx.lead),
+      ctx.text.length > ctx.lead.length + 3 && h("details", {}, h("summary.small", {}, "Read the whole discussion"), h("p.small", {}, ctx.text)),
+      ctx.stamps?.length > 0 && from && whatWasSaid(from.id, ctx.stamps)),
+    boss && h(".row", {style: "align-items:end"}, [["Status", status], ["Owner", owner], ["Due", due]].map(([l, i]) => h(".grow", {style: "min-width:140px"}, field(l, i)))),
+    !boss && field("Status", status), !boss && h("p.mute", {}, t.owner !== "unassigned" ? h("button.link", {type: "button", onclick: () => S.profile(t.owner)}, person(t.owner)) : person(t.owner), t.due ? ", due " + day(t.due) : ""),
+    written && h("div", {}, h("b.small", {}, "Notes"), h(".doc", {}, md(written))),
+    (boss || mine) && h(".row", {}, h("button.btn.go", {onclick: save}, "Save"), can("delete") && h("button.btn.bad", {style: "margin-left:auto", onclick: () => sure("Delete this task?", t.title, "Delete", async () => { await api("DELETE", "tasks/" + t.id); S.refresh(); })}, "Delete")),
+    (boss || mine || others.length > 0 || it.history?.length > 0) && h("details", {}, h("summary", {}, "More details"), h(".stack", {style: "margin-top:12px"},
+      boss && field("Project", proj), boss && S.me.topics.length > 0 && h("div", {}, h("b.small", {}, "Topics"), topics), lvl && field("Who can see it", lvl),
+      (boss || mine) && field("Add a note", note, "Press Save to keep it."), links({links: others}), history(it))));
+}
+// The minutes of the transcript a paragraph points to, fetched only when asked for.
+export function whatWasSaid(mid, stamps) {
+  const out = h(".said"), button = h("button.link.small", {type: "button", onclick: run(async () => {
+    const parts = await api("GET", `meetings/${mid}/said?at=${stamps.join(",")}`);
+    out.replaceChildren(...(parts.length ? parts.map(x => h("div", {}, h("span.small.mute.mono", {}, x.at), h("p.small", {style: "white-space:pre-line"}, x.text))) : [h("p.small.mute", {}, "There is no transcript for this part.")]));
+    button.hidden = true;
+  })}, "Show what was said");
+  return h("div", {}, button, out);
 }
 export const links = it => it.links?.length > 0 && h("div", {}, h("h3", {style: "margin-bottom:6px"}, "Linked"), h(".list", {}, it.links.map(l => h("button", {onclick: () => S.openItem(l.id)}, h("span.grow", {}, l.title), h("span.small.mute", {}, l.kind)))));
 const history = it => it.history?.length > 0 && h("details", {}, h("summary", {}, "History"), h(".list.small", {}, it.history.slice().reverse().map(x => h("div", {}, h("span.mute", {}, x.date), h("span.grow", {}, x.note || `${NAMES[x.from] || "New"} to ${NAMES[x.to] || x.to}`)))));
@@ -99,11 +130,11 @@ async function notesTab() {
 }
 
 // The short version the C-suite reads before a meeting. Every line is a filed item that can be opened.
-let briefFor = "";
+let briefFor = "", meetingName = "";
 async function briefTab() {
   const {choices} = await api("GET", "pre-brief"), out = h("div");
   const which = pick([["", "Choose a meeting or project"], ...choices.map(c => [c.key, `${c.name} (${c.kind.toLowerCase()})`])], choices.some(c => c.key === briefFor) ? briefFor : "", {"aria-label": "Meeting or project", style: "width:auto"});
-  const rows = (title, items) => items.length > 0 && h("section", {}, h("h3", {}, title), h("div", {}, items.map(r => h(r.id.startsWith("G-") ? ".item" : "button.item", r.id.startsWith("G-") ? {} : {onclick: () => S.openItem(r.id)},
+  const rows = (title, items) => items.length > 0 && h("section", {}, title && h("h3", {}, title), h("div", {}, items.map(r => h(r.id.startsWith("G-") ? ".item" : "button.item", r.id.startsWith("G-") ? {} : {onclick: () => S.openItem(r.id)},
     h("div", {}, h("b", {}, r.title), r.note && h("p.small", {}, r.note)), h(".row", {}, (r.why || []).map(w => h("span.pill" + (w === "no owner" ? ".warn" : ".bad"), {}, w)), h("span.small.mute.mono", {}, r.id))))));
   const draw = run(async () => {
     briefFor = which.value;
@@ -115,7 +146,11 @@ async function briefTab() {
       rows("Needs attention", b.attention), rows("Other open action items", b.open), b.more_open > 0 && h("p.small.mute", {}, `${b.more_open} more on the board.`),
       b.last && h("section", {}, h("h3", {}, "Last meeting"), h("button.item", {onclick: () => S.openItem(b.last.id)}, h("div", {}, h("b", {}, b.last.title), h("p.small", {}, day(b.last.date) || "No date")), h("span.small.mute.mono", {}, b.last.id)),
         b.last.summary && h("p", {}, b.last.summary), b.last.still_open.length > 0 && h("ul", {}, b.last.still_open.map(x => h("li", {}, x)))),
-      rows("Waiting to be confirmed", b.drafts), rows("Decisions in force", b.decisions), rows("Quick notes", b.notes), rows("Not yet filed (gaps)", b.gaps)));
+      b.before && h("section", {}, h("h3", {}, "The meeting before"), h("button.item", {onclick: () => S.openItem(b.before.id)}, h("div", {}, h("b", {}, b.before.title), h("p.small", {}, day(b.before.date) || "No date")), h("span.small.mute.mono", {}, b.before.id)),
+        b.before.summary && h("p.small", {}, b.before.summary)),
+      rows("Waiting to be confirmed", b.drafts), rows("Decisions in force", b.decisions), rows("Quick notes", b.notes), rows("Not yet filed (gaps)", b.gaps),
+      b.uncleared.length > 0 && h("details.uncleared", {}, h("summary", {}, h("b", {}, `Uncleared tasks (${b.uncleared.length})`), h("span.small.mute", {}, " from earlier meetings: not finished, overdue or undecided. Open one to update it.")),
+        rows("", b.uncleared))));
   });
   which.onchange = draw; draw();
   return h(".page", {}, head("Meetings", "A one-screen summary made from what is filed right now. No AI writes it."), meetingTabs("brief"), h(".row", {}, which), out);
@@ -124,16 +159,32 @@ async function briefTab() {
 export async function meetingsView(tab = "") {
   if (tab === "notes") return notesTab();
   if (tab === "brief" && can("brief")) return briefTab();
-  const all = await api("GET", "meetings"), q = h("input", {placeholder: "Filter by title, person or project", "aria-label": "Filter"}), out = h("div");
+  // One list per meeting (Iris Sync, Bhumi Standup), newest first, within the same period as Action items. Rows say only what is still open.
+  const all = await api("GET", "meetings"), q = h("input", {placeholder: "Filter by title, person or project", "aria-label": "Filter"}), out = h("div"), chips = h(".row.chips");
+  const counts = {}; all.forEach(m => counts[m.name] = (counts[m.name] || 0) + 1);
+  // A meeting held once gets no button of its own: those go under "Other", so the row stays short.
+  const names = Object.keys(counts).filter(n => counts[n] > 1).sort((x, y) => counts[y] - counts[x] || x.localeCompare(y)), oneOff = all.filter(m => counts[m.name] === 1).length;
+  const OTHER = "\u0000other", inGroup = m => !meetingName || (meetingName === OTHER ? counts[m.name] === 1 : m.name === meetingName);
+  if (meetingName && meetingName !== OTHER && !names.includes(meetingName)) meetingName = "";
   const draw = () => {
-    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean), hit = all.filter(m => { const s = [m.series, m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase(); return w.every(x => s.includes(x)); });
-    out.replaceChildren(...hit.slice(0, 200).map(m => h("button.item", {onclick: () => S.openItem(m.id)}, h("div", {}, h(".row", {}, h("b", {}, m.title), m.series && h("span.pill.act", {}, m.series)), h("p", {}, [day(m.date) || "No date", (m.attendees || []).map(person).join(", ")].filter(Boolean).join(". "))),
-      h(".row.small.mute", {}, m.tasks_extracted?.length > 0 && many(m.tasks_extracted.length, "task"), m.decisions_drafted?.length > 0 && h("span.pill", {}, many(m.decisions_drafted.length, "decision"))))));
-    if (!hit.length) out.replaceChildren(empty(all.length ? "No meeting matches that." : "No meetings yet. Paste a Gemini note, drop the file, or connect the folder they are saved in."));
+    chips.replaceChildren(...[["", "All", all.length], ...names.map(n => [n, n, counts[n]]), ...(oneOff && names.length ? [[OTHER, "Other", oneOff]] : [])].map(([v, label, n]) =>
+      h("button.btn.small" + (v === meetingName ? ".on" : ""), {"aria-pressed": String(v === meetingName), onclick: () => { meetingName = v; draw(); }}, label, h("span.mute", {}, " " + n))));
+    const w = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const text = m => [m.name, m.title, m.project, m.date, ...(m.topics || []), ...(m.attendees || []).map(person)].join(" ").toLowerCase();
+    const mine = all.filter(m => inGroup(m) && w.every(x => text(m).includes(x)));
+    const hit = mine.filter(m => inRange(m.date)), older = mine.length - hit.length;
+    out.replaceChildren(...hit.slice(0, 200).map(m => h("button.item.meeting", {onclick: () => S.openItem(m.id), title: m.title},
+      h("div", {}, h(".row", {}, h("b", {}, m.name), h("span.mute", {}, day(m.date) || "No date"), m.project && h("span.pill", {}, m.project)),
+        h(".row.faces", {}, (m.attendees || []).slice(0, 8).map(a => face(a, true)), (m.attendees || []).length > 8 && h("span.small.mute", {}, "+" + ((m.attendees || []).length - 8)))),
+      h(".row.small", {}, m.open_tasks > 0 && h("span.pill.warn", {}, `${m.open_tasks} open`), m.waiting_decisions > 0 && h("span.pill", {}, `${m.waiting_decisions} to confirm`),
+        !m.open_tasks && !m.waiting_decisions && h("span.mute", {}, "Nothing open")))),
+      ...(older > 0 ? [h("p.small.mute", {}, `${many(older, "older meeting")} outside this period.`)] : []));
+    if (!hit.length) out.replaceChildren(empty(older ? "No meetings in this period. Choose a longer one to see older meetings." : all.length ? "No meeting matches that." : "No meetings yet. Paste a Gemini note, drop the file, or connect the folder they are saved in."));
   };
   q.oninput = draw; draw();
   const mf = await api("GET", "meeting-folders").catch(() => null);
-  return h(".page", {}, head("Meetings", "Every note the agent has read, with the tasks and decisions it found.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste meeting notes"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), meetingTabs(""), mf && meetingFolders(mf), all.length > 6 && q, out);
+  return h(".page", {}, head("Meetings", "Every note the agent has read, with what is still open.", can("add_meeting") && h(".row", {}, h("button.btn.go", {onclick: () => pasteNote()}, "Paste meeting notes"), h("button.btn", {onclick: () => S.go("data")}, "Add files or a folder"))), meetingTabs(""),
+    ingestButton(() => S.refresh()), names.length > 0 && chips, h(".row", {}, rangePick(S.refresh), all.length > 6 && h(".grow", {}, q)), out, mf && meetingFolders(mf));
 }
 
 // One Drive folder per meeting, set up by the C-suite after Google Drive is connected. Notes in it are filed under that meeting's name.

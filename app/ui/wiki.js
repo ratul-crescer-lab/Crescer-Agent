@@ -1,7 +1,8 @@
 // The published library. Search and project pages work before any librarian proposals are published.
-import {S, api, day, empty, enc, h, icon, md, run} from "./lib.js";
+import {S, api, day, empty, enc, h, icon, md, run, when, toast, sure, can} from "./lib.js";
 import {head} from "./data.js";
 import {addNote, noteList} from "./notes.js";
+import {projectSection} from "./projects.js";
 
 const SHELVES = [
   ["project", "Projects"], ["problem", "Problems"], ["method", "Methods"],
@@ -20,14 +21,10 @@ function row(entry) {
     h("b", {}, entry.title), entry.note && h("p", {}, entry.note)), h("span.small.mute", {}, LABEL[entry.kind] || entry.kind));
 }
 
-function welcome(pages) {
-  const projects = pages.filter(page => page.kind === "project");
+function welcome(pages, projects) {
   const locations = pages.filter(page => page.kind === "location");
   return h(".stack.wiki-home", {},
-    h("section.wiki-section", {}, h("h2", {}, "Projects"),
-      projects.length ? h(".wiki-projects", {}, projects.map(page =>
-        h("button.wiki-project", {onclick: () => open(page)}, icon("wiki"), h("strong", {}, page.title))))
-        : empty("No project pages are available.")),
+    projects,
     h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "File directory"),
       locations.length > 0 && h("button.link", {onclick: () => S.go("wiki", "shelf:location")}, "All folders")),
       locations.length ? h(".list", {}, locations.slice(0, 6).map(row)) : empty("No connected folders are visible to you.")));
@@ -51,7 +48,7 @@ function article(page) {
     location && h("dl.facts", {}, h("dt", {}, "Location"), h("dd", {}, location.where),
       h("dt", {}, "Files"), h("dd", {}, location.files.toLocaleString()),
       location.types.length > 0 && [h("dt", {}, "File types"), h("dd", {}, location.types.join(", "))],
-      location.checked && [h("dt", {}, "Checked"), h("dd", {}, location.checked.replace("T", " "))]),
+      location.checked && [h("dt", {}, "Checked"), h("dd", {}, when(location.checked))]),
     body && h(".wiki-body.doc", {}, md(body)),
     page.project_records && Object.entries(page.project_records).map(([name, items]) =>
       h("section.wiki-section", {}, h("h3", {}, name), items.length ? h(".list", {}, items.map(row))
@@ -86,28 +83,56 @@ function logView(lines) {
       : empty("Nothing has been logged yet. A line is added when a note is filed, a task is added, a decision is confirmed or a folder is connected."));
 }
 
+// What went into the library, by whom, and when. The C-suite can take any of it back out.
+function historyView({auto, entries}) {
+  const label = (e, iid) => e.labels?.[iid] || iid;
+  const STATE = {published: "", undone: "Undone", removed: "Taken out since"};
+  const flip = h("button.btn.small", {onclick: () => sure(auto ? "Stop publishing automatically?" : "Publish automatically again?",
+    auto ? "Every proposal will wait in Needs you for a lead or the C-suite." : "Links between pages that already exist go into the library at once. New pages still wait for a person.",
+    auto ? "Stop" : "Turn on", async () => { await api("POST", "library/auto", {on: !auto}); S.refresh(); })}, auto ? "Turn off" : "Turn on");
+  const row = e => h(".item.pub", {}, h("div", {},
+    h(".row", {}, h("b", {}, e.title || e.source), h("span.pill" + (e.mode === "auto" ? ".act" : ""), {}, e.mode === "auto" ? "Automatic" : "Reviewed by " + e.who),
+      STATE[e.state] && h("span.pill.warn", {}, STATE[e.state])),
+    h("p.small.mute", {}, when(e.at) + (e.undone ? ` · undone by ${e.undone_who}, ${when(e.undone.at)}` : "")),
+    h("ul.small", {}, e.links.map(l => h("li", {}, h("b", {}, `${label(e, l.from)} · ${l.kind} · ${label(e, l.to)}`),
+      h("details", {}, h("summary", {}, "Evidence"), h("blockquote", {}, l.quote))))),
+    e.created.length > 0 && h("p.small.mute", {}, `Made ${e.created.length === 1 ? "a new page" : e.created.length + " new pages"}.`)),
+    h(".row", {}, h("button.btn.small", {onclick: () => S.openItem(e.source)}, "Open source"),
+      e.state === "published" && h("button.btn.small.bad", {onclick: () => sure("Undo this publish?", "Its links come off the wiki pages. A page it made is removed too, unless something else now links to it.", "Undo",
+        async () => { await api("POST", `library/history/${e.id}/undo`, {}); toast("Taken out of the library"); S.refresh(); })}, "Undo")));
+  return h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "Publish history"), flip),
+    h("p.mute", {}, auto ? "Automatic publishing is on: a link between two pages that already exist goes in at once. Anything that makes a new page waits in Needs you."
+      : "Automatic publishing is off: every proposal waits in Needs you."),
+    entries.length ? h(".list", {}, entries.map(row)) : empty("Nothing has been published yet."));
+}
+
 export async function wikiView(arg) {
   const {pages} = await api("GET", "wiki");
   const selected = pages.find(page => page.id === arg);
   const shelf = arg.startsWith("shelf:") ? SHELVES.find(([kind]) => `shelf:${kind}` === arg) : null;
   const search = h("input", {type: "search", placeholder: "Search pages, decisions, meetings and action items", "aria-label": "Search Wiki"});
   const navButton = (id, name, count) => h("button.wiki-nav-item", {
-    "aria-current": id === (shelf?.[0] || ["index", "notes", "gaps", "log"].includes(arg) ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
+    "aria-current": id === (shelf?.[0] || ["index", "notes", "gaps", "log", "history"].includes(arg) ? arg : selected ? `shelf:${selected.kind}` : "") ? "page" : null,
     onclick: () => S.go("wiki", id),
   }, h("span", {}, name), Number.isInteger(count) && h("span.small.mute", {}, count));
   const nav = h("nav.wiki-nav", {"aria-label": "Wiki shelves"}, navButton("", "Overview"),
     SHELVES.map(([kind, name]) => navButton(`shelf:${kind}`, name, pages.filter(page => page.kind === kind).length)),
-    navButton("index", "Index"), navButton("notes", "Notes"), navButton("gaps", "Gaps"), navButton("log", "Log"));
+    navButton("index", "Index"), navButton("notes", "Notes"), navButton("gaps", "Gaps"), navButton("log", "Log"),
+    S.me.clearance >= 3 && navButton("history", "Publish history"));
   const shelfPages = shelf && pages.filter(page => page.kind === shelf[0]);
+  const projects = S.me.clearance > 0 && (!arg || arg === "shelf:project")
+    ? projectSection(await api("GET", "projects"), id => S.go("wiki", id)) : null;
   const content = arg === "index" ? indexView(await api("GET", "index"))
     : arg === "notes" ? h("section.wiki-section", {}, h(".row", {}, h("h2.grow", {}, "Notes"), S.me.can.includes("add_note") && h("button.btn", {onclick: run(() => addNote({meeting: false}))}, "Add running notes")),
       h("p.mute", {}, "Notes the team wrote for the record, by project and sub-project. Quick notes about a meeting are here too."), noteList((await api("GET", "quick-notes")).notes))
     : arg === "gaps" ? gapsView(await api("GET", "gaps"))
     : arg === "log" ? logView(await api("GET", "log"))
+    : arg === "history" && S.me.clearance >= 3 ? historyView(await api("GET", "library/history"))
     : selected ? article(await api("GET", "wiki/" + enc(selected.id)))
+    : arg === "shelf:project" && projects ? projects
     : shelf ? h("section.wiki-section", {}, h("h2", {}, shelf[1]), shelfPages.length ? shelfPages.map(row)
       : empty(shelf[0] === "location" ? "No connected folders are visible to you." : "No published pages on this shelf yet."))
-    : arg ? empty("That page is unavailable.", h("button.btn", {onclick: () => S.go("wiki")}, "Wiki overview")) : welcome(pages);
+    : arg ? empty("That page is unavailable.", h("button.btn", {onclick: () => S.go("wiki")}, "Wiki overview")) : welcome(pages, projects);
   const results = h(".wiki-content", {}, content);
   let timer, revision = 0;
   search.oninput = () => {

@@ -30,6 +30,23 @@ def records(p):
     return out
 
 
+# "Iris Sync - 2026-12-16 1229 EST - Notes by Gemini" is the meeting "Iris Sync". The date is kept in its own field.
+_NOISE = re.compile(r"^\[SAMPLE\]\s*|\s*-\s*Notes by Gemini\s*$|\s*-\s*\d{4}[-_/]\d\d[-_/]\d\d(?:[ _]\d{1,2}[:_]?\d\d)?(?:\s*[A-Z]{2,4})?\s*$", re.I)
+
+
+def meeting_name(m) -> str:
+    """Which meeting this is: its meeting folder's name, else its title without the date and the Gemini suffix."""
+    if m.get("series"):
+        return m["series"]
+    title, last = str(m.get("title") or ""), None
+    pasted = re.match(r"\d{8}-\d{6}-(.+)", title)        # a pasted or uploaded note is titled after its file: 20261218-0605-iris-sync-2026-11-02-1200-est
+    if pasted:
+        title = re.sub(r"-\d{4}-\d\d-\d\d.*$", "", pasted[1]).replace("-", " ").title()
+    while title != last:
+        last, title = title, _NOISE.sub("", title).strip()
+    return title or str(m.get("title") or "")
+
+
 def meetings(p):
     out = []
     for f in sorted((core.vault() / "meetings").glob("mtg-*.md")):

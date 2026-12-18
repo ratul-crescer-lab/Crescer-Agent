@@ -8,3 +8,5 @@ app/sandbox/
 __pycache__/
 config.local.json
 handoff.env
+# live knowledge, settings and backups on a server
+live/

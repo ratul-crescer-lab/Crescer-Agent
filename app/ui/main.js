@@ -1,5 +1,5 @@
 // The frame: sign-in, the side menu, moving between pages, and dropping files anywhere.
-import {S, h, icon, api, toast, run, field, sure, face, sea, can, closeAll} from "./lib.js";
+import {S, h, icon, api, toast, run, field, sure, face, sea, can, closeAll, inRange} from "./lib.js";
 import {homeView, chatView} from "./chat.js";
 import {dataView, dropped} from "./data.js";
 import {boardView, meetingsView, decisionsView} from "./work.js";
@@ -8,7 +8,7 @@ import {wikiView} from "./wiki.js";
 import {connectView} from "./connect.js";
 import {botsView} from "./bots.js";
 import {needsView} from "./needs.js";
-import {teamView} from "./team.js";
+import {teamView, profile} from "./team.js";
 
 const VIEWS = {home: homeView, needs: needsView, chat: chatView, board: boardView, meetings: meetingsView, decisions: decisionsView, wiki: wikiView, knowledge: knowledgeView, bots: botsView, data: dataView, connect: connectView, team: teamView};
 const app = document.getElementById("app"), store = {get: k => { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v, keep) => { try { (keep ? localStorage : sessionStorage).setItem(k, v); } catch {} }, drop: k => { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch {} }};
@@ -16,7 +16,7 @@ let side, main, turn = 0, here = ["home", ""];
 
 // ---- light and dark ----
 const dark = on => { document.documentElement.dataset.theme = on ? "dark" : "light"; };
-dark(store.get("theme") ? store.get("theme") === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
+dark(store.get("theme") ? store.get("theme") === "dark" : true);                    // graphite by default; the ◐ button switches to light
 
 // ---- sign in ----
 async function enter(key, keep) {
@@ -27,14 +27,21 @@ async function enter(key, keep) {
 }
 
 function login(problem) {
+  const who = h("input", {autocomplete: "username", placeholder: "Your name or email", required: true});
   const key = h("input", {type: "password", autocomplete: "current-password", required: true}), keep = h("input", {type: "checkbox", checked: true}), said = h("p.small", {role: "alert", style: "color:var(--bad)"}, problem || "");
   app.replaceChildren(h(".login", {}, sea(), h("form", {onsubmit: async e => {
     e.preventDefault(); const b = e.currentTarget.querySelector("button"); b.disabled = true; said.textContent = "";
-    try { await enter(key.value.trim(), keep.checked); } catch (err) { said.textContent = err.message; b.disabled = false; key.select(); }
-  }}, h("img.logo", {src: "/ui/logo.svg", alt: "Crescer ai"}), h("p.mute", {}, "Sign in with your personal key, or open the sign-in link you were given."), field("Key", key), h("label.c", {}, keep, "Keep me signed in on this computer"), said, h("button.btn.go", {type: "submit", style: "justify-content:center"}, "Sign in"))));
-  key.focus();
+    try {
+      S.key = "";
+      const {token} = await api("POST", "login", {who: who.value.trim(), secret: key.value.trim()});
+      await enter(token, keep.checked);
+    } catch (err) { said.textContent = err.message; b.disabled = false; key.select(); }
+  }}, h("img.logo", {src: "/ui/logo.svg", alt: "Crescer ai"}),
+    h("p.mute", {}, "Sign in with your name and password. Not set one yet? Use the key you were given, then set a password under your profile, Security."),
+    field("Name", who), field("Password or key", key), h("label.c", {}, keep, "Keep me signed in on this computer"), said, h("button.btn.go", {type: "submit", style: "justify-content:center"}, "Sign in"))));
+  who.focus();
 }
-S.signOut = () => { closeAll(); store.drop("crescer-key"); S.key = ""; S.me = null; turn++; login(); };
+S.signOut = () => { const k = S.key; if (k.startsWith("s-")) api("POST", "logout", {}).catch(() => {}); closeAll(); store.drop("crescer-key"); S.key = ""; S.me = null; turn++; login(); };
 
 // ---- frame ----
 function frame() {
@@ -54,10 +61,10 @@ S.drawSide = async () => {
   const scroll = side.querySelector(".past")?.scrollTop || 0;
   side.replaceChildren(h(".brand", {}, h("img", {src: "/ui/logo.svg", alt: "Crescer ai"})),
     h("button.btn.go.new", {onclick: () => S.go("home")}, icon2("plus"), "New chat"),
-    h("nav", {"aria-label": "Pages"}, item("board", worker ? "My tasks" : "Action items"), !worker && [item("needs", "Needs you", "decisions", waiting.length), item("meetings", "Meetings"), item("wiki", "Wiki"), item("bots", "Bots")]),
+    h("nav", {"aria-label": "Pages"}, item("board", worker ? "My tasks" : "Action items"), !worker && [item("needs", "Needs you", "decisions", waiting.filter(x => inRange(x.date)).length), item("meetings", "Meetings"), item("wiki", "Wiki"), item("bots", "Bots")]),
     !worker && h("hr"), !worker && h("nav", {"aria-label": "Set up"}, item("data", "Add data"), item("connect", "Connect"), item("team", "Team")), h("hr"),
     h(".past", {}, chats.length ? [h(".cap", {}, "Chats"), chats.map(row)] : h(".cap", {}, "Your chats will be listed here")),
-    h(".who", {}, face(me.person.id), h(".grow", {}, h("b", {}, me.person.name), h(".small.mute", {}, me.tiers[me.person.tier])),
+    h(".who", {}, face(me.person.id), h("button.grow.whoami", {title: "Your profile", onclick: () => S.profile(me.person.id)}, h("b", {}, me.person.name), h(".small.mute", {}, me.tiers[me.person.tier])),
       h("button.btn.quiet.small", {title: "Light or dark", onclick: () => { const on = document.documentElement.dataset.theme !== "dark"; dark(on); store.set("theme", on ? "dark" : "light", true); }}, "◐"), h("button.btn.quiet.small", {onclick: S.signOut}, "Sign out")));
   side.querySelector(".past").scrollTop = scroll;
 };
@@ -83,6 +90,7 @@ S.reload = async () => { S.me = await api("GET", "me"); return show(); };       
 const kept = () => { try { return !!localStorage.getItem("crescer-key"); } catch { return false; } };
 S.rekey = k => { const keep = kept(); store.drop("crescer-key"); store.set("crescer-key", k, keep); S.key = k; };
 S.openItem = run(openItem);
+S.profile = run(profile);
 addEventListener("popstate", () => { if (S.me) { read(); show(); } });
 
 // ---- files dropped anywhere ----

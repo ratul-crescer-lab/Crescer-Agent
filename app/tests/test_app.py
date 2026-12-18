@@ -672,7 +672,9 @@ class TestNeedsYou(App):
 
     def test_one_list_of_what_waits(self):
         d = self.ok("ratul", "POST", "decisions", {"title": "Use the small boat for the reef", "decision": "Small boat only", "decided_by": "Ratul", "source": "chat"})
+        self.assertRegex(self.ok("ratul", "GET", "me")["utc_offset"], r"^[+-]\d\d:\d\d$")     # so "5 min ago" is right in any time zone
         mine = self.ok("ratul", "GET", "needs")
+        self.assertRegex(next(x for x in mine if x["id"] == d["id"])["date"], r"^\d{4}-\d\d-\d\d$")   # the screen filters by this
         self.assertIn(d["id"], [x["id"] for x in mine if x["kind"] == "decision" and x["mine"]])
         self.assertNotIn(d["id"], [x["id"] for x in self.ok("pratyaksh", "GET", "needs")])          # not theirs to confirm
         self.assertIn(d["id"], [x["id"] for x in self.ok("geoff", "GET", "needs")])                 # the C-suite may confirm any draft
@@ -743,6 +745,171 @@ class LibrarianApp(App):
         return self.ok("geoff", "POST", "bots/librarian/run", {"task": source})
 
 
+class TestContext(App):
+    def test_a_task_quotes_the_discussion_it_came_from(self):
+        t = next(t for t in self.ok("geoff", "GET", "tasks") if t["title"] == "Check Ninja disk usage")
+        it = self.ok("geoff", "GET", "item/" + t["id"])
+        self.assertEqual(it["context"]["topic"], "Disk space on Ninja")                  # which disk, which server: from the note itself
+        self.assertIn("keep raw LAS on Bali", it["context"]["text"])
+        self.assertNotIn("[00:", it["context"]["lead"])
+        meeting = self.ok("geoff", "GET", "item/" + t["source"]["meeting"])
+        self.assertIn("Ground classification review", [d["topic"] for d in meeting["discussed"]])
+        hand = self.ok("geoff", "POST", "tasks", {"title": "Book the boat", "owner": "ratul"})
+        self.assertIsNone(self.ok("geoff", "GET", "item/" + hand["id"])["context"])
+
+
+    def test_meetings_are_named_without_date_and_say_what_is_open(self):
+        from handoff.catalog import meeting_name
+        self.assertEqual(meeting_name({"title": "Iris Sync - 2026-12-16 1229 EST - Notes by Gemini"}), "Iris Sync")
+        self.assertEqual(meeting_name({"title": "Iris Sync - 2026-12-16 1229 EST", "series": "Iris"}), "Iris")
+        m = next(m for m in self.ok("geoff", "GET", "meetings") if m["title"].endswith("Bedrock LAS Review"))
+        self.assertEqual(m["name"], "Bedrock LAS Review")
+        live = {t["id"] for t in self.ok("geoff", "GET", "tasks") if t["status"] not in ("done", "dropped")}
+        self.assertEqual(m["open_tasks"], len(live & set(m["tasks_extracted"])))
+
+    def test_each_person_sets_their_own_time_zone(self):
+        self.ok("ratul", "PATCH", "people/ratul", {"timezone": "Asia/Kolkata"})
+        self.assertEqual(self.call("ratul", "PATCH", "people/geoff", {"timezone": "Asia/Kolkata"})[0], 403)
+        self.assertEqual(self.call("ratul", "PATCH", "people/ratul", {"timezone": "Asia/Kolkata", "tier": "c-suite"})[0], 403)
+        self.assertEqual(self.call("ratul", "PATCH", "people/ratul", {"timezone": "nowhere; rm"})[0], 400)
+        self.ok("geoff", "PATCH", "people/geoff", {"timezone": "America/Detroit"})
+        me = self.ok("ratul", "GET", "me")
+        self.assertEqual((me["person"]["timezone"], next(p for p in me["people"] if p["id"] == "geoff")["timezone"]), ("Asia/Kolkata", "America/Detroit"))
+
+
+def gemini_note(day, task, detail, spoken="We talked about it."):
+    return (f"## **Notes by Gemini**\n\n{day}\n\n## **Iris Sync**\n\n### **Summary**\n\nThe Iris team met.\n\n"
+            f"### **Next steps**\n\n- [ ] \\[Ratul\\] {task}: {detail}\n\n### **Details**\n\n"
+            f"**{task}**: {detail} This was discussed at length ([00:05:00](#00:05:00)).\n\n"
+            f"## **Iris Sync \\- Transcript**\n\n### **00:00:00** {{#00:00:00}}\n\n**Geoff:** Opening remarks only.\n\n"
+            f"### **00:04:00** {{#00:04:00}}\n\n**Ratul:** {spoken}\n\n### **00:09:00** {{#00:09:00}}\n\n**Geoff:** Unrelated chatter.\n")
+
+
+class TestProjectsAndNames(App):
+    def file(self, title, day, task, detail, **kw):
+        return self.ok("geoff", "POST", "notes", {"title": title, "text": gemini_note(day, task, detail, **kw), "access": "staff"})
+
+    def meeting(self, mid):
+        return next(m for m in self.ok("geoff", "GET", "meetings") if m["id"] == mid)
+
+    def test_1_meeting_rules_in_the_md_file_decide_the_project_by_date(self):
+        f = self.root / "knowledge" / "meetings.md"
+        f.write_text(f.read_text(encoding="utf-8").replace("| Iris Sync | bedrock |  | ? |", "| Iris Sync | bedrock |  | 2026-11-30 |")
+                     .replace("| Iris Sync | iris | ? |", "| Iris Sync | iris | 2026-12-01 |"), encoding="utf-8")
+        old = self.file("Iris Sync - 2026-11-02 1200 EST", "Nov 2, 2026", "Measure the pontoon", "Measure the pontoon before the survey.")
+        new = self.file("Iris Sync - 2026-12-07 1200 EST", "Dec 7, 2026", "Order the winch", "Order the winch for the boat.")
+        self.assertEqual((self.meeting(old["id"])["project"], self.meeting(new["id"])["project"]), ("bedrock", "iris"))
+        rules = self.ok("geoff", "GET", "meeting-rules")["rules"]
+        for r in rules:
+            if r["meeting"] == "Iris Sync" and r["project"] == "iris":
+                r["project"] = "bhumi"
+        self.assertEqual(self.call("ratul", "POST", "meeting-rules", {"rules": rules})[0], 403)
+        self.ok("geoff", "POST", "meeting-rules", {"rules": rules})
+        self.assertIn("| Iris Sync | bhumi |", f.read_text(encoding="utf-8"))
+        from handoff.store import dump_md
+        dump_md(self.root / "meetings" / "mtg-0950.md", {"id": "mtg-0950", "title": "Weekly leadership", "date": "2026-12-04", "project": "company",
+                "access": "staff", "attendees": [], "tasks_extracted": []}, "Hiring.")
+        preview = self.ok("geoff", "GET", "retag")
+        self.assertIn(("meetings", "company", "none"), [(m["what"], m["from"], m["to"]) for m in preview["moves"]])
+        self.assertIn(("meetings", "iris", "bhumi"), [(m["what"], m["from"], m["to"]) for m in preview["moves"]])
+        self.assertIn("Pre Sync", preview["waiting_for_date"])
+        listed = {m["id"]: m for m in preview["meetings"]}
+        self.assertEqual((listed["mtg-0950"]["from"], listed["mtg-0950"]["to"]), ("company", "none"))
+        self.assertEqual(listed["mtg-0950"]["items"][0]["kind"], "meeting")                  # the list says exactly what would move
+        self.assertTrue(listed["mtg-0950"]["reason"] and listed["mtg-0950"]["about"])
+        self.assertEqual(self.call("geoff", "POST", "retag", {"choices": {"mtg-0950": "nonsense"}})[0], 400)
+        done = self.ok("geoff", "POST", "retag", {"choices": {"mtg-0950": "bedrock"}})     # a person's choice for the company meeting
+        self.assertEqual(self.meeting("mtg-0950")["project"], "bedrock")
+        self.assertEqual(self.meeting(new["id"])["project"], "bhumi")
+        self.assertNotIn("| `company` |", (self.root / "knowledge" / "tags.md").read_text(encoding="utf-8"))
+        self.assertNotIn("company", {t.get("project") for t in self.ok("geoff", "GET", "tasks")})
+        self.ok("geoff", "POST", "undo/" + done["undo"], {})
+        self.assertEqual(self.meeting(new["id"])["project"], "iris")
+        self.assertIn("| `company` |", (self.root / "knowledge" / "tags.md").read_text(encoding="utf-8"))
+
+    def test_2_a_new_recurring_meeting_suggests_a_project_any_member_can_approve(self):
+        from handoff import projects
+        for n, day in ((1, "Dec 3, 2026"), (2, "Dec 10, 2026")):
+            self.ok("geoff", "POST", "notes", {"title": f"Linz Sync - 2026-12-0{n + 2} 1200 EST", "access": "staff",
+                    "text": gemini_note(day, f"Chart task {n}", f"Do chart task {n}.").replace("Iris", "Linz")})
+        self.assertIn("Linz", projects.detect())
+        self.assertEqual([s["name"] for s in self.ok("ratul", "GET", "projects")["suggested"]], ["Linz"])
+        self.assertEqual(self.call("lab", "POST", "projects/answer", {"name": "Linz", "approve": True})[0], 403)
+        self.ok("ratul", "POST", "projects/answer", {"name": "Linz", "approve": True})
+        self.assertIn("linz", [p["slug"] for p in self.ok("ratul", "GET", "projects")["projects"]])
+        self.ok("ratul", "POST", "projects", {"name": "Nodal", "keywords": "nodal, buoy"})
+        self.assertIn("| `nodal` | nodal, buoy |", (self.root / "knowledge" / "tags.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.call("ratul", "POST", "projects/nodal/hide", {"on": True})[0], 403)
+        self.ok("geoff", "POST", "projects/nodal/hide", {"on": True})
+        self.assertTrue(next(p for p in self.ok("geoff", "GET", "projects")["projects"] if p["slug"] == "nodal")["hidden"])
+        self.assertEqual(projects.detect(), [])
+
+    def test_3_misheard_names_are_corrected_recorded_and_can_be_put_back(self):
+        from handoff import names
+        made = self.file("Iris Sync - 2026-12-09 1200 EST", "Dec 9, 2026", "Check the Lind tiles", "Check the Lind tiles and the Noodle export.")
+        task = next(t for t in self.ok("geoff", "GET", "tasks") if t["source"] and t["source"].get("meeting") == made["id"])
+        self.assertIn("LINZ", task["title"])                                       # confirmed in the names file: corrected while filing
+        self.assertIn("Lind", task["quote"])                                       # the evidence stays as written
+        self.assertIn("Noodle", names.candidates())
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True})
+        FakeAI.script[:] = [json.dumps({"words": [{"heard": "Noodle", "correct": "Nodal", "verdict": "yes"}, {"heard": "Invented", "correct": "Nodal", "verdict": "yes"}]})]
+        first = names.judge()                                                      # seen once and a loose match: not enough, even if the model says yes
+        self.assertEqual((first["fixed"], first["unsure"]), (0, 1))
+        (self.root / "knowledge" / "names.md").write_text((self.root / "knowledge" / "names.md").read_text(encoding="utf-8").replace("| Noodle | Nodal |", "| X | Y |"), encoding="utf-8")
+        wf = self.root / "workflows" / "tagging" / "CONTEXT.md"
+        wf.write_text(wf.read_text(encoding="utf-8").replace("confirm_after_times_seen: 3", "confirm_after_times_seen: 1"), encoding="utf-8")
+        FakeAI.script[:] = [json.dumps({"words": [{"heard": "Noodle", "correct": "Nodal", "verdict": "yes"}, {"heard": "Invented", "correct": "Nodal", "verdict": "yes"}]})]
+        self.assertEqual(names.judge()["fixed"], 1)
+        self.assertGreater(names.apply(), 0)
+        note = (self.root / "knowledge" / "names.md").read_text(encoding="utf-8")
+        self.assertIn("| Noodle | Nodal | the model |", note)
+        self.assertNotIn("Invented", note)
+        read = lambda: self.ok("geoff", "GET", "item/" + task["id"])["raw"]["description"]
+        self.assertIn("Nodal export", read())
+        names_file = self.root / "knowledge" / "names.md"
+        names_file.write_text(note.replace("| Noodle | Nodal | the model |\n", ""), encoding="utf-8")    # a person takes it back
+        names.apply()
+        self.assertIn("Noodle export", read())
+        self.assertEqual(self.call("geoff", "GET", "item/names")[0], 404)          # the record is not shown in the app
+
+    def test_4_only_the_minutes_a_task_points_to_are_read_from_the_transcript(self):
+        made = self.file("Iris Sync - 2026-12-11 1200 EST", "Dec 11, 2026", "Grease the capstan", "Grease the capstan before Friday.", spoken="Use the marine grease.")
+        parts = self.ok("geoff", "GET", f"meetings/{made['id']}/said?at=00:05:00")
+        self.assertEqual([p["at"] for p in parts], ["00:04:00"])
+        self.assertIn("marine grease", parts[0]["text"])
+        self.assertNotIn("chatter", json.dumps(parts))
+        self.assertEqual(self.ok("lab", "GET", f"meetings/{made['id']}/said?at=00:05:00"), [])
+
+    def test_5_the_ingest_button_reports_when_it_is_done(self):
+        self.assertEqual(self.call("lab", "POST", "ingest", {})[0], 403)
+        self.assertTrue(self.ok("ratul", "POST", "ingest", {})["by"])
+        for _ in range(100):
+            state = self.ok("ratul", "GET", "ingest")
+            if not state["running"]:
+                break
+            time.sleep(0.1)
+        self.assertFalse(state["running"])
+        self.assertTrue(state["result"])
+
+    def test_one_broken_verdict_does_not_lose_the_others(self):
+        from handoff import names
+        raw = '```json\n{"words":[{"heard":"A","verdict":"yes"},{"heard":"B", verdict:1},{"heard":"C","verdict":"no"}]}\n```'
+        self.assertEqual([x["heard"] for x in names.answers(raw)], ["A", "C"])
+
+
+    def test_an_item_left_as_it_is_keeps_its_label_and_the_name(self):
+        from handoff.store import dump_md
+        dump_md(self.root / "meetings" / "mtg-0951.md", {"id": "mtg-0951", "title": "Weekly leadership", "date": "2026-12-05", "project": "company",
+                "access": "staff", "attendees": [], "tasks_extracted": []}, "Hiring plan for the quarter, nothing technical.")
+        done = self.ok("geoff", "POST", "retag", {"leave": ["mtg-0951"]})
+        self.assertEqual(self.meeting("mtg-0951")["project"], "company")                  # left as it is
+        self.assertIn("| `company` |", (self.root / "knowledge" / "tags.md").read_text(encoding="utf-8"))   # so the name stays
+        self.assertEqual(done["left"], 1)
+        self.ok("geoff", "POST", "retag", {"choices": {"mtg-0951": "bedrock"}})
+        self.assertEqual(self.meeting("mtg-0951")["project"], "bedrock")
+
+
+
 class TestLibrarian(LibrarianApp):
     def test_proposes_exact_evidence_once_and_lead_can_publish_and_undo(self):
         bot = next(b for b in self.ok("geoff", "GET", "bots") if b["id"] == "librarian")
@@ -778,18 +945,30 @@ class TestLibrarian(LibrarianApp):
         repeat = self.ok("geoff", "POST", "cards", {"title": "Harbour follow-up", "type": "doc", "summary": evidence,
                          "location": {"kind": "server", "path": "synthetic-followup.txt"}})
         repeat_link = link | {"from": {"id": problem}, "to": {"id": method}}
-        self.check_source(repeat["id"], repeat_link)
-        repeated, = self.library_needs("pratyaksh")
-        self.assertEqual(repeated["links"][0]["from"], problem)
-        self.ok("pratyaksh", "POST", "undo/" + approved["undo"], {})
-        self.assertEqual(self.call("ratul", "GET", "item/" + quote(problem))[0], 404)
-        self.assertNotIn(problem, edges.read_text(encoding="utf-8"))                    # and Undo rebuilds it too
-        self.assertTrue(any(p["id"] == proposal["id"] for p in self.library_needs("pratyaksh")))
-        self.ok("pratyaksh", "POST", path, {"approve": True})
-        self.ok("pratyaksh", "POST", "library/proposals/" + repeated["id"] + "/review", {"approve": True})
-        focus = self.ok("ratul", "GET", "graph?focus=" + quote(problem))
-        self.assertEqual({node["id"] for node in focus["nodes"]}, {problem, method})
-        self.assertEqual({edge["source"] for edge in focus["edges"]}, {source["id"], repeat["id"]})
+        self.assertIn("published", self.check_source(repeat["id"], repeat_link)["output"])
+        self.assertEqual(self.library_needs("pratyaksh"), [])                           # both pages exist, so it is published at once
+        self.assertEqual(self.call("pratyaksh", "GET", "library/history")[0], 403)
+        auto, reviewed = self.ok("geoff", "GET", "library/history")["entries"][:2]
+        self.assertEqual((auto["mode"], auto["state"], auto["who"]), ("auto", "published", "Librarian"))
+        self.assertEqual((reviewed["mode"], reviewed["who"], auto["labels"][problem]), ("reviewed", "Pratyaksh", "Harbour stripe"))
+        sources_of = lambda: {edge["source"] for edge in self.ok("ratul", "GET", "graph?focus=" + quote(problem))["edges"]}
+        self.assertEqual(sources_of(), {source["id"], repeat["id"]})
+        self.assertEqual(self.call("ratul", "POST", f"library/history/{auto['id']}/undo", {})[0], 404)
+        self.ok("geoff", "POST", f"library/history/{auto['id']}/undo", {})
+        self.assertEqual(self.ok("geoff", "GET", "library/history")["entries"][0]["state"], "undone")
+        self.assertEqual(sources_of(), {source["id"]})
+
+        self.ok("geoff", "POST", "library/auto", {"on": False})                         # switched off: a person publishes again
+        third = self.ok("geoff", "POST", "cards", {"title": "Harbour third", "type": "doc", "summary": evidence,
+                        "location": {"kind": "server", "path": "synthetic-third.txt"}})
+        self.check_source(third["id"], repeat_link)
+        waiting, = self.library_needs("pratyaksh")
+        self.ok("pratyaksh", "POST", "library/proposals/" + waiting["id"] + "/review", {"approve": True})
+        self.ok("geoff", "POST", "library/auto", {"on": True})
+        self.ok("pratyaksh", "POST", f"library/history/{reviewed['id']}/undo", {})       # its own publish
+        self.assertEqual(self.ok("ratul", "GET", "item/" + quote(problem))["id"], problem)  # the page stays: a later publish uses it
+        self.assertEqual(sources_of(), {third["id"]})
+        self.assertIn(problem, edges.read_text(encoding="utf-8"))
 
 
 class TestLibrarianMeeting(LibrarianApp):
@@ -813,6 +992,93 @@ class TestLibrarianMeeting(LibrarianApp):
         self.ok("geoff", "POST", "undo/" + meeting["undo"], {})
         self.assertEqual(self.library_needs("pratyaksh"), [])
         self.assertEqual(self.call("pratyaksh", "POST", "library/proposals/" + proposal["id"] + "/review", {"approve": True})[0], 404)
+
+
+class TestIngestRunsTheWholeFlow(LibrarianApp):
+    def test_ingest_checks_every_source_for_the_wiki_and_keeps_a_readable_record(self):
+        from handoff import intake
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True})
+        cards = [self.ok("geoff", "POST", "cards", {"title": f"Trial {n}", "type": "doc", "summary": f"Trial {n} used a running median.",
+                                                     "location": {"kind": "server", "path": f"t{n}.txt"}})["id"] for n in range(5)]
+        FakeAI.script[:] = [json.dumps({"links": []})] * 60
+        self.assertTrue(self.ok("ratul", "POST", "ingest", {})["by"])
+        for _ in range(300):
+            state = self.ok("ratul", "GET", "ingest")
+            if not state["running"]:
+                break
+            time.sleep(0.1)
+        self.assertIn("Wiki:", state["result"])
+        from handoff import core
+        checked = json.loads((core.data_dir() / "library-checked.json").read_text(encoding="utf-8"))
+        self.assertTrue(set(cards) <= set(checked))                               # all five, not three
+        record = (self.root / "knowledge" / "ingested.md").read_text(encoding="utf-8")
+        self.assertIn("| file | first read | result | meeting | wiki |", record)
+        self.assertIn("filed", record)
+        self.assertEqual(self.call("geoff", "GET", "item/ingested")[0], 404)        # never shown in the app
+
+    def test_ingest_leaves_the_wiki_alone_while_the_librarian_is_off(self):
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": False})
+        self.ok("ratul", "POST", "ingest", {})
+        for _ in range(300):
+            state = self.ok("ratul", "GET", "ingest")
+            if not state["running"]:
+                break
+            time.sleep(0.1)
+        self.assertIn("the Librarian is switched off", state["result"])
+
+
+class TestPublishAll(LibrarianApp):
+    def test_several_proposals_are_published_together_and_a_member_cannot(self):
+        self.ok("geoff", "PATCH", "bots/librarian", {"enabled": True})
+        for n in range(3):
+            quote = f"Median{n} solved Stripe{n}."
+            card = self.ok("geoff", "POST", "cards", {"title": f"Trial {n}", "type": "doc", "summary": quote, "location": {"kind": "server", "path": f"t{n}.txt"}})["id"]
+            self.check_source(card, {"from": {"id": f"problem:stripe{n}", "title": f"Stripe{n}"}, "to": {"id": f"method:median{n}", "title": f"Median{n}"}, "kind": "solved by", "quote": quote})
+        waiting = self.library_needs("pratyaksh")
+        self.assertEqual(len(waiting), 3)
+        ids = [x["id"] for x in waiting]
+        self.assertEqual(self.call("ratul", "POST", "library/proposals/approve", {"ids": ids})[0], 200)       # a member sees none of them: nothing happens
+        self.assertEqual(len(self.library_needs("pratyaksh")), 3)
+        done = self.ok("pratyaksh", "POST", "library/proposals/approve", {"ids": ids + ["lib-" + "0" * 24]})
+        self.assertEqual((done["approved"], len(done["skipped"])), (3, 1))
+        self.assertEqual(self.library_needs("pratyaksh"), [])
+        for undo in reversed(done["undos"]):
+            self.ok("pratyaksh", "POST", "undo/" + undo, {})
+        self.assertEqual(len(self.library_needs("pratyaksh")), 3)                                              # all put back
+
+
+class TestPasswords(App):
+    def test_a_person_sets_their_own_password_and_nobody_can_read_it(self):
+        from handoff import core
+        key = self.key["ratul"]
+        token = self.ok("x", "POST", "login", {"who": "Ratul", "secret": key})["token"]           # before a password: name and key
+        self.assertEqual(self.ok(token, "GET", "me")["person"]["id"], "ratul")
+        self.assertFalse(self.ok(token, "GET", "me/security")["password_set"])
+        self.assertEqual(self.call(token, "POST", "me/password", {"new": "short"})[0], 400)
+        self.assertEqual(self.call(token, "POST", "me/password", {"new": "ratul"})[0], 400)
+        secret = "harbour-lighthouse-42"
+        token = self.ok(token, "POST", "me/password", {"new": secret})["token"]
+        self.assertEqual(self.call(key, "GET", "me")[0], 401)                                      # the handed-out key stops working
+        self.assertEqual(self.call("x", "POST", "login", {"who": "ratul", "secret": "wrong-password-1"})[0], 401)
+        again = self.ok("x", "POST", "login", {"who": "ratul", "secret": secret})["token"]
+        self.assertEqual(self.ok(again, "GET", "me")["person"]["id"], "ratul")
+        self.assertEqual(self.call(again, "POST", "me/password", {"current": "nope", "new": "another-long-one"})[0], 400)
+        stored = (core.data_dir() / "passwords.json").read_text(encoding="utf-8")
+        self.assertNotIn(secret, stored)                                                          # kept only as a one-way hash
+        self.assertNotIn(secret, json.dumps(self.ok("geoff", "GET", "me")))
+        self.assertNotIn("hash", json.dumps(self.ok("geoff", "GET", "me")))
+        self.ok(again, "POST", "logout", {})
+        self.assertEqual(self.call(again, "GET", "me")[0], 401)                                    # signing out ends that session
+        new_key = self.ok("geoff", "POST", "people/ratul/reset-key", {})["key"]                         # forgotten password: the C-suite issues a new key
+        self.assertEqual(self.call(token, "GET", "me")[0], 401)                                    # every old sign-in ends
+        self.assertEqual(self.call("x", "POST", "login", {"who": "ratul", "secret": secret})[0], 401)
+        self.assertEqual(self.ok(new_key, "GET", "me")["person"]["id"], "ratul")
+        self.key["ratul"] = new_key
+
+    def test_guessing_is_slowed_down(self):
+        for _ in range(8):
+            self.call("x", "POST", "login", {"who": "pratyaksh", "secret": "guess-guess-guess"})
+        self.assertEqual(self.call("x", "POST", "login", {"who": "pratyaksh", "secret": self.key["pratyaksh"]})[0], 429)
 
 
 class TestLibrarianFeedback(LibrarianApp):
@@ -1332,6 +1598,23 @@ class TestNotesAndBrief(App):
             self.assertIn(part, b["text"])
         self.assertEqual(self.call("geoff", "GET", "pre-brief?key=meeting%3ANope")[0], 404)
 
+    def test_brief_covers_the_last_two_meetings_and_keeps_older_work_apart(self):
+        from handoff.store import dump_md
+        for n, day in ((1, "2026-01-05"), (2, "2026-02-02"), (3, "2026-03-02")):
+            dump_md(self.root / "meetings" / f"mtg-091{n}.md", {"id": f"mtg-091{n}", "title": f"Nodal weekly {n}", "series": "Nodal", "project": "",
+                    "date": day, "access": "staff", "attendees": ["geoff"], "tasks_extracted": []}, f"Meeting {n}.")
+        def task(tid, mid, day):
+            dump_md(self.root / "tasks" / f"{tid}.md", {"id": tid, "title": "Task from " + mid, "status": "open", "owner": "ratul", "due": None, "topics": [],
+                    "project": "", "source": {"meeting": mid}, "history": [{"date": day, "meeting": mid, "from": None, "to": "open"}], "access": "staff"}, "")
+        task("task-0911", "mtg-0911", "2026-01-05")
+        task("task-0912", "mtg-0912", "2026-02-02")
+        b = self.ok("geoff", "GET", "pre-brief?key=meeting%3ANodal")
+        self.assertEqual((b["last"]["id"], b["before"]["id"]), ("mtg-0913", "mtg-0912"))
+        shown = [r["id"] for r in b["attention"] + b["open"]]
+        self.assertIn("task-0912", shown)
+        self.assertNotIn("task-0911", shown)
+        self.assertEqual([r["id"] for r in b["uncleared"]], ["task-0911"])               # kept, but out of the way
+        self.assertIn("1 older item still uncleared", " ".join(b["short"]))
 
 if __name__ == "__main__":
     unittest.main()

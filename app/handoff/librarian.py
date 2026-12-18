@@ -1,11 +1,12 @@
-"""Propose cited library changes from filed sources and apply them after human review."""
+"""Propose cited library changes from filed sources. A link between two pages that already exist is published at once and can be
+undone from the publish history. Anything that would make a new page waits for a lead or the C-suite."""
 import hashlib
 import json
 import re
 import threading
 from collections import Counter
 
-from . import catalog, core, engines, gemini, library, net, people, sources, tags
+from . import catalog, core, engines, gemini, library, net, people, rules, sources, tags
 from .store import dump_md, load_json, load_md, recording, save_json
 
 WORKFLOW = "workflows/library/CONTEXT.md"
@@ -13,6 +14,8 @@ ENGINES = ("vllm", "local")
 MAX_LINKS = 5
 TEXT_LIMIT = 12000
 PROPOSAL_ID = re.compile(r"lib-[0-9a-f]{24}")
+PUBLISH_ID = re.compile(r"pub-[\w-]{10}")
+LIBRARIAN = {"id": "librarian", "name": "Librarian"}
 _running = threading.Lock()
 REVIEW_REASONS = {
     "wrong_relationship": ("The interpretation is wrong", "Require the sentence to assert the direction and kind of the link. A suggestion or a likely cause is neither an attempted method nor a successful fix."),
@@ -203,17 +206,18 @@ def _suggest(engine, source, viewer, model):
     return links
 
 
-def run(bot, viewer, source_id=""):
-    """Check at most three revisions per run. The model only returns data."""
+def run(bot, viewer, source_id="", limit=3, progress=None):
+    """Check at most `limit` sources per run (None: every one not yet checked, as the Ingest button does). The model only returns data.
+    Each source is marked checked as soon as it is done, so a stopped run carries on where it stopped."""
     if not _running.acquire(blocking=False):
         return {"quiet": True, "output": "The librarian is already checking sources."}
     try:
-        return _run(bot, viewer, source_id)
+        return _run(bot, viewer, source_id, limit, progress)
     finally:
         _running.release()
 
 
-def _run(bot, viewer, source_id):
+def _run(bot, viewer, source_id, limit=3, progress=None):
     checked_path = core.data_dir() / "library-checked.json"
     checked = load_json(checked_path, {})
     items = [(item, True) for item in catalog.meetings(viewer)]
@@ -226,15 +230,21 @@ def _run(bot, viewer, source_id):
         evidence = _evidence(viewer, item, meeting)
         if evidence and checked.get(item["id"]) != evidence["id"] and not (_folder() / (evidence["id"] + ".md")).exists():
             pending.append(evidence)
-        if len(pending) == 3:
+        if limit and len(pending) == limit:
             break
+    swept = sweep(viewer) if auto_on() else 0                # proposals filed before auto-publishing existed
     if not pending:
+        if swept:
+            library.rebuild()
+            return {"output": f"{swept} link(s) between existing pages published from earlier proposals; see the publish history."}
         return {"quiet": True, "output": "No new readable sources to check."}
     engine = engine_for(bot.get("backend", ""))
     if not engine:
         raise PermissionError("the librarian needs a company or private-network model")
-    count, failed = 0, 0
-    for source in pending:
+    count, failed, count_auto = 0, 0, [0]
+    for n, source in enumerate(pending, 1):
+        if progress:
+            progress(n, len(pending))
         try:
             links = _suggest(engine, source, viewer, bot.get("model", ""))
         except (ValueError, net.NetError):
@@ -244,6 +254,10 @@ def _run(bot, viewer, source_id):
             current = _source(viewer, source["source"])
             if not current or current["id"] != source["id"]:
                 continue
+            published = 0
+            if links and auto_on():
+                links, published = _auto(viewer, source, links)
+            count_auto[0] += published
             if links:
                 front = {key: source[key] for key in ("id", "source", "title", "date", "access")}
                 front["access"] = max((entry["access"] for entry in links), key=core.level_of)
@@ -253,9 +267,12 @@ def _run(bot, viewer, source_id):
                 count += 1
             checked[source["source"]] = source["id"]
             save_json(checked_path, checked)
+    if count_auto[0]:
+        library.rebuild()
+    said = f"{count} library proposal(s) waiting for review." + (f" {count_auto[0]} link(s) between existing pages published; see the publish history." if count_auto[0] else "")
     if failed:
-        return {"status": "failed", "output": f"{count} library proposal(s) waiting for review. {failed} source(s) could not be checked and can be retried."}
-    return {"output": f"{count} library proposal(s) waiting for review."}
+        return {"status": "failed", "output": f"{said} {failed} source(s) could not be checked and can be retried."}
+    return {"output": said}
 
 
 def _visible(by, front):
@@ -324,6 +341,18 @@ def _edits(by, proposal):
     return staged
 
 
+def approve_many(by, ids) -> dict:
+    """Publish several waiting proposals, each checked on its own as in review(). One that no longer fits is skipped, not forced."""
+    done, skipped, undos = 0, [], []
+    for pid in list(dict.fromkeys(ids))[:200]:
+        try:
+            undos.append(review(by, str(pid), True)["undo"])
+            done += 1
+        except (KeyError, ValueError) as e:
+            skipped.append({"id": str(pid), "why": "no longer available" if isinstance(e, KeyError) else str(e)[:120]})
+    return {"approved": done, "skipped": skipped, "undos": [u for u in undos if u]}
+
+
 def review(by, pid, approve, feedback=""):
     from . import actions
     if not PROPOSAL_ID.fullmatch(pid):
@@ -342,8 +371,7 @@ def review(by, pid, approve, feedback=""):
             for entry in proposal["links"]:
                 if entry["link"]["source"] != evidence["source"] or not _quote_in(entry["link"]["quote"], evidence["text"]):
                     raise ValueError("a proposed quotation no longer matches its source")
-            for page, front, text in _edits(by, proposal).values():
-                dump_md(page, front, text)
+            _publish(by, proposal, proposal["links"], "reviewed")
         status = "approved" if approve else "dismissed"
         dump_md(path, proposal | {"status": status, "reviewed_by": by["id"], "reviewed": core.now_iso(), "feedback": feedback}, body)
         undo = actions.keep_undo(by, f"Library proposal {status}", changed)
@@ -352,3 +380,135 @@ def review(by, pid, approve, feedback=""):
         from . import library
         library.rebuild()                                   # WHY: wiki/graph is generated; rebuilt after every publish so it never goes stale
     return {"status": status, "undo": undo}
+
+
+# ---- publishing without a reviewer, and the history the C-suite reads ----
+def auto_on() -> bool:
+    return rules.setting(WORKFLOW, "publish_without_asking", "yes").lower() != "no"
+
+
+def set_auto(by, on):
+    if people.clearance(by) < core.TIERS["c-suite"]:
+        raise PermissionError("only the C-suite can change automatic publishing")
+    rules.set_setting(WORKFLOW, "publish_without_asking", "yes" if on else "no")
+    core.audit(by["id"], "library.auto", "on" if on else "off")
+    return {"auto": bool(on)}
+
+
+def _history_file():
+    return core.data_dir() / "library-history.json"
+
+
+def _publish(by, proposal, entries, mode):
+    """Write the links into their pages and record what was done. The caller holds core.LOCK."""
+    staged = _edits(by, proposal | {"links": entries})
+    root, created = core.root(), []
+    for page, front, text in staged.values():
+        if not page.exists():
+            created.append(page.relative_to(root).as_posix())
+        dump_md(page, front, text)
+    labels = {node["id"]: node["label"] for node in library.graph(by)["nodes"]}
+    for entry in entries:
+        labels.update(entry["new"])
+    record = {"id": "pub-" + core.new_key()[:10], "at": core.now_iso(), "by": by["id"], "mode": mode,
+              "source": proposal["source"], "title": proposal.get("title", ""), "date": proposal.get("date", ""),
+              "access": max((entry["access"] for entry in entries), key=core.level_of),
+              "links": [entry["link"] for entry in entries], "labels": {iid: labels.get(iid, iid) for e in entries for iid in (e["link"]["from"], e["link"]["to"])},
+              "pages": sorted(page.relative_to(root).as_posix() for page, _, _ in staged.values()), "created": created}
+    history = load_json(_history_file(), [])
+    history.append(record)
+    save_json(_history_file(), history[-3000:])
+    core.audit(by["id"], "library.publish", f"{record['id']} {mode} {proposal['source']}")
+    return record
+
+
+def _auto(viewer, source, links):
+    """Publish the links whose two ends are pages already in the library. Returns (links still needing a person, count published)."""
+    known = {node["id"] for node in library.graph(viewer)["nodes"]}
+    ready = [entry for entry in links if all(iid in known for iid in entry["new"])]      # a page proposed earlier may exist by now
+    if not ready:
+        return links, 0
+    try:
+        _publish(LIBRARIAN | {"tier": viewer["tier"]}, {key: source[key] for key in ("source", "title", "date")}, ready, "auto")
+    except ValueError:
+        return links, 0                                         # FALLBACK: anything odd waits for a person instead
+    return [entry for entry in links if entry not in ready], len(ready)
+
+
+def sweep(viewer):
+    """Publish the existing-page links of proposals still waiting, then keep only what needs a person."""
+    done = 0
+    with core.LOCK:
+        for path in sorted(_folder().glob("lib-*.md")):
+            front, body = load_md(path)
+            if front.get("status") != "pending" or core.level_of(front.get("access", "exec-only")) > people.clearance(viewer):
+                continue
+            source = _source(viewer, front["source"])
+            if not source or source["id"] != front["id"] or not all(_quote_in(e["link"]["quote"], source["text"]) for e in front["links"]):
+                continue
+            rest, published = _auto(viewer, source, front["links"])
+            if not published:
+                continue
+            done += published
+            if rest:
+                dump_md(path, front | {"links": rest, "access": max((e["access"] for e in rest), key=core.level_of)}, body)
+            else:
+                dump_md(path, front | {"status": "published", "reviewed_by": "librarian", "reviewed": core.now_iso()}, body)
+    return done
+
+
+def _present(record):
+    """Whether the links are still on their pages: an Undo elsewhere may have taken them off already."""
+    root = core.root()
+    for rel in record["pages"]:
+        path = root / rel
+        if path.is_file():
+            links = load_md(path)[0].get("library_links") or []
+            if any(link in links for link in record["links"]):
+                return True
+    return False
+
+
+def history(by):
+    if people.clearance(by) < core.TIERS["c-suite"]:
+        raise PermissionError("the publish history is for the C-suite")
+    names = {p["id"]: p["name"] for p in people.load()} | {"librarian": "Librarian"}
+    out = []
+    for record in reversed(load_json(_history_file(), [])):
+        state = "undone" if record.get("undone") else "published" if _present(record) else "removed"
+        out.append(record | {"state": state, "who": names.get(record["by"], record["by"]),
+                             "undone_who": names.get((record.get("undone") or {}).get("by"), "")})
+    return {"auto": auto_on(), "entries": out[:400]}
+
+
+def undo_publish(by, rid):
+    """Take one publish's links back off their pages. Pages it made are removed if nothing else was added to them since."""
+    if not PUBLISH_ID.fullmatch(str(rid)):
+        raise KeyError(rid)
+    with core.LOCK:
+        records = load_json(_history_file(), [])
+        record = next((r for r in records if r["id"] == rid), None)
+        if not record or not (people.clearance(by) >= core.TIERS["c-suite"] or record["by"] == by["id"]):
+            raise KeyError(rid)
+        if record.get("undone"):
+            raise ValueError("this was undone already")
+        root, made = core.root(), []
+        for rel in record["pages"]:
+            path = root / rel
+            if not path.is_file():
+                continue
+            front, body = load_md(path)
+            links = [link for link in front.get("library_links") or [] if link not in record["links"]]
+            dump_md(path, front | {"library_links": links}, body)
+            if rel in record["created"] and not links and body.strip() == f"# {front.get('title', '')}".strip():
+                made.append((path, front.get("id")))
+        used = {end for shelf in library.SHELVES.values() for page in (root / "wiki" / shelf).glob("*.md")
+                for link in load_md(page)[0].get("library_links") or [] if isinstance(link, dict) for end in (link.get("from"), link.get("to"))}
+        for path, iid in made:
+            if iid not in used:                                 # GUARD: a later publish may point at a page this one made
+                path.unlink()
+        record["undone"] = {"by": by["id"], "at": core.now_iso()}
+        save_json(_history_file(), records)
+        core.audit(by["id"], "library.undo", f"{rid} {record['source']}")
+    library.rebuild()
+    return {"ok": True}

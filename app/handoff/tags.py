@@ -76,12 +76,11 @@ def suggest_topics(text, limit=3) -> list:
 
 
 def suggest_project(text) -> str:
-    t, best = text.lower(), ("", 0)
-    for slug, kws in load()["projects"].items():
-        n = sum(_hit(t, k) for k in kws)
-        if n > best[1]:
-            best = (slug, n)
-    return best[0]
+    t = text.lower()
+    scored = sorted(((sum(_hit(t, k) for k in kws), slug) for slug, kws in load()["projects"].items()), reverse=True)
+    if not scored or not scored[0][0] or (len(scored) > 1 and scored[1][0] == scored[0][0]):
+        return ""                                        # nothing, or a tie: never guess
+    return scored[0][1]
 
 
 def add_unfiled(item_id, title, question):

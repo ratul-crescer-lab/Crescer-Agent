@@ -19,7 +19,14 @@ A Gemini "Notes by Gemini" export (markdown), or a plain-text note. From the sha
 - A line in `log.md`.
 
 ## Rules that apply to every stage
-- The transcript is evidence, not input. Never read all of it. Open the part a timestamp points to only when checking a doubtful item.
+- The transcript is evidence, not input. Never read all of it. Open only the part a timestamp points to, when a person asks what was said or an item is doubtful.
+- The project comes from `knowledge/meetings.md`, then keywords; misheard names are corrected from `knowledge/names.md`. See `workflows/tagging/CONTEXT.md`.
+- The Ingest button runs the whole flow, the way the Work Engine ingests a raw file: new notes become meetings and tasks, names are checked,
+  new projects are suggested, the Librarian checks **every** source not yet checked for the wiki (its own timer does three at a time),
+  then the indexes and `knowledge/ingested.md` are rebuilt. Automatic reading uses rules only.
+- Memory of what was read: each note's fingerprint and result are kept by the app, so a note is read once and read again only when it changes.
+  `knowledge/ingested.md` is the readable copy: one row per file with its result (filed, skipped and why, failed), its meeting and its wiki state.
+  It is never shown in the app, because it names restricted notes.
 - A person, date or reason the note does not state stays blank. Never guess.
 - Anything unsure goes to the **Needs review** column with the reason. It does not go on the board as fact.
 - Every stage can be re-run on the same note and gives the same result. Nothing is created twice.

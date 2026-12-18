@@ -4,7 +4,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from . import core, decisions, indexes, people as pp, tags
+from . import catalog, core, decisions, indexes, names, people as pp, projects, tags
 from .extract import parse_note
 from .store import dump_md, load_md, next_id
 
@@ -55,6 +55,15 @@ def _existing_meeting(meetings_dir: Path, link: str):
 def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="staff", meta=None) -> dict:
     text = Path(note_path).read_text(encoding="utf-8")
     note = note or parse_note(text, Path(note_path).stem)
+    table, heard = names.confirmed(), []                  # misheard names are corrected in what is filed; the note stays as written
+
+    def right(value):
+        fixed, used = names.fix(value, table)
+        heard.extend(used)
+        return fixed
+    note = note | {"summary": right(note["summary"]),
+                   "items": [i | {"title": right(i.get("title", "")), "text": right(i["text"])} for i in note["items"]],
+                   "decisions": [d | {"title": right(d["title"]), "text": right(d["text"])} for d in note.get("decisions", [])]}
     meetings_dir, tasks_dir = vault / "meetings", vault / "tasks"
     link = f"inbox/{Path(note_path).name}"
     mid = _existing_meeting(meetings_dir, link) or next_id("mtg", meetings_dir)
@@ -64,10 +73,11 @@ def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="st
     emails = note.get("attendee_emails", {})
     attendees = [resolve(a, people, emails.get(a)) or a for a in note["attendees"]]
     unresolved = {a for a in note["attendees"] if not resolve(a, people, emails.get(a))}
-    project = tags.suggest_project(note["title"] + " " + note["summary"]) or tags.suggest_project(blob)
     before = load_md(meetings_dir / f"{mid}.md")[0] if (meetings_dir / f"{mid}.md").exists() else {}
     series = (meta or {}).get("series") or before.get("series", "")          # a meeting folder names the meeting and may set its project
-    project = (meta or {}).get("project") or project
+    words = note["title"] + " " + note["summary"]
+    project = projects.decide(series or catalog.meeting_name({"title": note["title"]}), note["date"],
+                              words if tags.suggest_project(words) else blob, (meta or {}).get("project") or "")
     m_topics = tags.suggest_topics(blob)
     outside = [o["name"] for o in note.get("outside_parties", [])]
 
@@ -170,5 +180,6 @@ def process_note(note_path: Path, vault: Path, people, cfg, note=None, floor="st
              "access": m_access, "access_reason": restricted} | ({"series": series} if series else {}), body)
     indexes.rebuild("meetings")
     indexes.rebuild("tasks")
+    names.record(mid, heard)
     return {"meeting": mid, "title": note["title"], "created": created, "updated": updated, "decisions": drafted, "review": review,
             "unresolved_names": sorted(unresolved), "restricted": bool(restricted)}

@@ -1,5 +1,5 @@
 // Needs you: everything waiting for this person in one list, each with its buttons right there.
-import {S, h, api, toast, run, empty, sure, dialog, field, pick} from "./lib.js";
+import {S, h, api, toast, run, empty, sure, dialog, field, pick, inRange, rangePick} from "./lib.js";
 import {head} from "./data.js";
 import {confirmDraft} from "./work.js";
 import {addTag} from "./knowledge.js";
@@ -7,7 +7,7 @@ import {addTag} from "./knowledge.js";
 const NAME = {decision: "Decision", task: "Board item", tag: "New tag", library: "Library proposal"};
 
 export async function needsView() {
-  const items = await api("GET", "needs");
+  const all = await api("GET", "needs"), items = all.filter(x => inRange(x.date)), older = all.length - items.length;
   const again = () => S.refresh();
   const review = async (x, approve, feedback = "") => {
     const result = await api("POST", "library/proposals/" + x.id + "/review", {approve, feedback});
@@ -16,6 +16,17 @@ export async function needsView() {
     })});
     again();
   };
+  const waiting = items.filter(x => x.kind === "library");
+  const publishAll = () => sure(`Publish all ${waiting.length} library proposals?`,
+    "Each one files its proposed pages and links, as the Publish button does. Each is checked again first; one that no longer fits is skipped. You can undo them together or one by one in Wiki → Publish history.",
+    `Publish ${waiting.length}`, async () => {
+      const r = await api("POST", "library/proposals/approve", {ids: waiting.map(x => x.id)});
+      toast(`${r.approved} published` + (r.skipped.length ? `, ${r.skipped.length} skipped` : ""), {label: "Undo", action: r.undos.length && run(async () => {
+        for (const u of [...r.undos].reverse()) await api("POST", "undo/" + u, {});
+        toast("Put back as it was"); again();
+      })});
+      again();
+    });
   const dismiss = x => {
     const reason = pick([["", "Choose a reason"], ...x.feedback_reasons.map(r => [r.id, r.label])], "", {required: true});
     const d = dialog("Reject library proposal", h("form.stack", {onsubmit: run(async () => {
@@ -34,6 +45,8 @@ export async function needsView() {
     x.quote && h("p.small.mute", {}, "“" + x.quote + "”"), x.kind === "library" && h("ul", {}, x.links.map(link => h("li", {},
       h("b", {}, link.from + " · " + link.kind + " · " + link.to), h("p.small.mute", {}, "“" + link.quote + "”" + (link.date ? " (" + link.date + ")" : "")))))), h(".row", {}, buttons(x)));
   return h(".page", {}, head("Needs you", "Reviews and approvals for tasks, decisions, tags and library proposals.",
-    h(".row", {}, h("button.btn", {onclick: () => S.go("board")}, "Action items"), h("button.btn", {onclick: () => S.go("decisions")}, "All decisions"))),
-    items.length ? h("div", {}, items.map(row)) : empty("Nothing is waiting for you."));
+    h(".row", {}, rangePick(S.refresh), waiting.length > 1 && h("button.btn.go", {onclick: publishAll}, `Publish all ${waiting.length} library proposals`), h("button.btn", {onclick: () => S.go("board")}, "Action items"), h("button.btn", {onclick: () => S.go("decisions")}, "All decisions"))),
+    older > 0 && h("p.small.mute", {}, `${older.toLocaleString()} older ${older === 1 ? "item is" : "items are"} outside this period.`),
+    S.me.clearance >= 3 && items.some(x => x.kind === "library") && h("p.small.mute", {}, "Links between pages that already exist are published without asking. See and undo them in ", h("button.link", {onclick: () => S.go("wiki", "history")}, "Publish history"), "."),
+    items.length ? h("div", {}, items.map(row)) : empty(older ? "Nothing is waiting in this period." : "Nothing is waiting for you."));
 }

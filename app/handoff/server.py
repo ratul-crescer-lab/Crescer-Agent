@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import actions, bots, catalog, channels, chat, core, decisions, directory, drive, engines, gaps, indexes, ingest, mcp, meeting_folders, people as pp, prebrief, quicknotes, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
+from . import actions, bots, catalog, channels, chat, context, core, decisions, directory, drive, engines, gaps, indexes, ingest, intake, mcp, meeting_folders, people as pp, projects, prebrief, quicknotes, schedule as sch, scheduler, search, seed, sources, tags, tasks as tk, wiki
 from .store import recording
 
 UI = core.APP / "ui"
@@ -31,10 +31,19 @@ def route(method, pattern):
 @route("GET", "me")
 def _me(me, d, q):
     t, worker = tags.load(), me["tier"] == "labeller"                         # a labeller is told about their own tasks and nothing else
-    return {"person": pp.public(me), "can": sorted(pp.CAN[me["tier"]]), "clearance": pp.clearance(me), "tiers": core.TIER_LABEL, "levels": core.LEVEL_LABEL, "statuses": tk.STATUSES,
+    z = datetime.now().astimezone().strftime("%z")                            # saved times are this server's clock, with no zone on them
+    return {"utc_offset": f"{z[:3]}:{z[3:]}", "person": pp.public(me), "can": sorted(pp.CAN[me["tier"]]), "clearance": pp.clearance(me), "tiers": core.TIER_LABEL, "levels": core.LEVEL_LABEL, "statuses": tk.STATUSES,
             "projects": [] if worker else sorted(t["projects"]), "topics": [] if worker else sorted(t["topics"]), "people": [pp.public(p) for p in pp.load() if not worker or p["id"] == me["id"]], "host": "" if worker else sources.this_host(),
             "engines": [{k: e[k] for k in ("id", "label", "external", "ready", "model")} for e in engines.all_status()] if not worker else [], "engine_default": engines.default() if not worker else "",
             "bots": [{"id": b["id"], "name": b["name"]} for b in bots.load_all() if b.get("kind", "llm") == "llm" and b.get("enabled") and bots.visible(me, b)]}
+
+
+@route("GET", "me/security")
+def _security(me, d, q): return {"password_set": pp.has_password(me["id"]), "min": pp.PW_MIN}
+
+
+@route("POST", "me/password")
+def _password(me, d, q): return {"token": pp.set_password(me, str(d.get("current", "")), str(d.get("new", "")))}
 
 
 @route("GET", "home")
@@ -162,7 +171,12 @@ def _t_del(me, d, q, tid): return tk.delete(me, tid) or {"ok": True}
 
 
 @route("GET", "meetings")
-def _meetings(me, d, q): return sorted(catalog.meetings(me), key=lambda m: (m.get("date") or "", m["id"]), reverse=True)
+def _meetings(me, d, q):
+    live = {t["id"] for t in tk.list_for(me) if t["status"] not in ("done", "dropped")}
+    waiting = {x["id"] for x in decisions.drafts_for(me)}
+    return sorted((m | {"name": catalog.meeting_name(m), "open_tasks": sum(t in live for t in m.get("tasks_extracted", [])),
+                        "waiting_decisions": sum(x in waiting for x in m.get("decisions_drafted", []))} for m in catalog.meetings(me)),
+                  key=lambda m: (m.get("date") or "", m["id"]), reverse=True)
 
 
 @route("POST", "notes")
@@ -228,12 +242,93 @@ def _decisions(me, d, q): return {"decisions": decisions.list_for(me), "drafts":
 def _needs(me, d, q): return chat.needs_you(me)
 
 
+@route("POST", "library/proposals/approve")
+def _library_approve_many(me, d, q):
+    from . import librarian
+    if not isinstance(d.get("ids"), list):
+        raise ValueError("say which proposals")
+    return librarian.approve_many(me, d["ids"])
+
+
 @route("POST", "library/proposals/{id}/review")
 def _library_review(me, d, q, pid):
     from . import librarian
     if type(d.get("approve")) is not bool:
         raise ValueError("choose to approve or dismiss")
     return librarian.review(me, pid, d["approve"], d.get("feedback", ""))
+
+
+# ---- projects, meeting settings, the transcript minutes, and the Ingest button ----
+@route("GET", "projects")
+def _projects(me, d, q): return projects.view(me)
+
+
+@route("POST", "projects")
+def _project_add(me, d, q): return projects.add(me, d)
+
+
+@route("POST", "projects/answer")
+def _project_answer(me, d, q):
+    if type(d.get("approve")) is not bool:
+        raise ValueError("choose to approve or not")
+    return projects.answer(me, str(d.get("name", "")), d["approve"])
+
+
+@route("POST", "projects/{id}/hide")
+def _project_hide(me, d, q, slug): return projects.hide(me, slug, bool(d.get("on")))
+
+
+@route("GET", "meeting-rules")
+def _meeting_rules(me, d, q): return projects.settings(me)
+
+
+@route("POST", "meeting-rules")
+def _meeting_rules_save(me, d, q): return projects.save_settings(me, d)
+
+
+@route("GET", "retag")
+def _retag_preview(me, d, q): return projects.preview(me)
+
+
+@route("POST", "retag")
+def _retag(me, d, q): return projects.apply(me, d)
+
+
+@route("GET", "meetings/{id}/said")
+def _said(me, d, q, mid):
+    stamps = [x for x in str(q.get("at") or "").split(",") if re.fullmatch(r"\d\d:\d\d:\d\d", x)]
+    return context.said(me, mid, stamps)
+
+
+@route("GET", "ingest")
+def _ingest_status(me, d, q):
+    if pp.clearance(me) < core.TIERS["member"]:
+        raise PermissionError("only team members can see this")
+    return intake.status()
+
+
+@route("POST", "ingest")
+def _ingest_start(me, d, q): return intake.start(me)
+
+
+@route("GET", "library/history")
+def _library_history(me, d, q):
+    from . import librarian
+    return librarian.history(me)
+
+
+@route("POST", "library/history/{id}/undo")
+def _library_undo(me, d, q, rid):
+    from . import librarian
+    return librarian.undo_publish(me, rid)
+
+
+@route("POST", "library/auto")
+def _library_auto(me, d, q):
+    from . import librarian
+    if type(d.get("on")) is not bool:
+        raise ValueError("choose on or off")
+    return librarian.set_auto(me, d["on"])
 
 
 @route("POST", "decisions")
@@ -611,7 +706,19 @@ class H(BaseHTTPRequestHandler):
             if method == "POST" and path in ("pair", "push"):                 # the folder helper: a one-time code, or its own narrow key
                 d = self._body(MAX_LIST)
                 return self._send(200, sources.pair_claim(d.get("code", ""), d.get("host", ""), d.get("path", "")) if path == "pair" else sources.push(self.headers.get("X-Source", ""), d))
+            if method == "POST" and path == "login":                           # a name and password; answered with a session
+                d = self._body(MAX_JSON)
+                try:
+                    return self._send(200, {"token": pp.login(str(d.get("who", "")), str(d.get("secret", "")))})
+                except ValueError as e:
+                    time.sleep(0.6)
+                    return self._send(401, {"error": str(e)})
+                except PermissionError as e:
+                    return self._send(429, {"error": str(e)})
             me = pp.authenticate(self.headers.get("X-Key", ""))
+            if method == "POST" and path == "logout":
+                pp.end_session(self.headers.get("X-Key", ""))
+                return self._send(200, {"ok": True})
             if not me:
                 time.sleep(0.4)
                 self.close_connection = True

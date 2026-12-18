@@ -128,7 +128,7 @@ def audit(who: str, action: str, detail: str = "") -> None:
 
 
 # ---- log.md: what happened, in the folder, in the same form people write by hand ----
-LOGGED = {"decision.confirm": "decision", "decision.replace": "decision", "library.review": "library", "undo": "undo", "tag.approve": "setup",
+LOGGED = {"decision.confirm": "decision", "decision.replace": "decision", "library.review": "library", "library.publish": "library", "library.undo": "undo", "undo": "undo", "tag.approve": "setup",
           "source.add": "setup", "source.remove": "setup", "source.paired": "setup", "drive.connect": "setup", "drive.disconnect": "setup",
           "engine.connect": "setup", "engine.disconnect": "setup", "agent.connect": "setup", "agent.disconnect": "setup",
           "channel.connect": "setup", "channel.disconnect": "setup",

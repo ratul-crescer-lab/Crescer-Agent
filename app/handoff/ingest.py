@@ -52,7 +52,7 @@ def run_once(force=False, floors=None, only=None, meta=None) -> dict:
             continue
         # WHY: "only" means a person handed this one over as a note; files the app finds by itself must pass the strict test
         if not (only and p.name in only) and not is_note(data.decode("utf-8", "replace"), p.name):
-            state["files"][p.name] = {**(rec or {}), "hash": fp, "status": "skipped", "failures": 0}     # not a meeting note: left alone
+            state["files"][p.name] = {"first": datetime.now().isoformat()[:10], **(rec or {}), "hash": fp, "status": "skipped", "failures": 0}     # not a meeting note: left alone
             continue
         pending.append((p, fp))
     now = datetime.now().isoformat(timespec="seconds")
@@ -81,6 +81,7 @@ def run_once(force=False, floors=None, only=None, meta=None) -> dict:
             try:
                 results.append(process_note(p, vault, people, cfg, pre.get(p.name), rec.get("floor", "staff"), rec.get("meta")))
                 rec.update(status="done", failures=0)
+                rec.setdefault("first", now[:10])
             except Exception as e:  # noqa: BLE001
                 rec["failures"] += 1
                 rec["status"] = "failed"
@@ -104,8 +105,9 @@ def run_once(force=False, floors=None, only=None, meta=None) -> dict:
     if how:
         lines.append("Extraction: " + ", ".join(f"{k} via {v}" for k, v in how.items()))
     lines += [f"Could not process {n}: {e}" for n, e in failed]
-    from . import indexes
+    from . import history, indexes
     indexes.rebuild_all()
+    history.rebuild()
     send("\n".join(lines), core.data_dir() / "outbox")
     return {"quiet": False, "detail": f"{len(results)} meeting(s), {created} new task(s), {updated} updated, {decided} decision draft(s)", "failed": [f[0] for f in failed],
             "created": created, "updated": updated, "unresolved": unresolved, "meetings": results}

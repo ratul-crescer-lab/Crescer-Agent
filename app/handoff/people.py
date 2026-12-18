@@ -1,5 +1,10 @@
-"""Team roster, tiers, login keys and permissions."""
+"""Team roster, tiers, login keys, personal passwords and permissions."""
+import hashlib
 import hmac
+import re
+import secrets
+import time
+from datetime import datetime, timedelta
 
 from . import core
 from .store import dump_md, load_json, load_md, save_json
@@ -13,7 +18,8 @@ CAN = {
 }
 
 
-ROSTER = ("id", "name", "tier", "title", "email", "projects", "active", "aliases", "added_by", "added")
+ROSTER = ("id", "name", "tier", "title", "email", "projects", "active", "aliases", "timezone", "added_by", "added")
+ZONE = re.compile(r"[A-Za-z]+(?:/[A-Za-z0-9_+-]+){1,2}|UTC")      # an IANA name such as Asia/Kolkata
 
 
 def _dir():
@@ -60,17 +66,121 @@ def get(pid):
 
 
 def public(p):
-    return {k: p[k] for k in ("id", "name", "tier", "title", "email", "active", "projects", "aliases") if k in p}
+    return {k: p[k] for k in ("id", "name", "tier", "title", "email", "active", "projects", "aliases", "timezone") if k in p}
 
 
 def authenticate(key: str):
+    """A login key (as handed out), or a session from signing in with a name and password."""
     if not key:
         return None
     h = core.hash_key(key)
     for p in load():
         if p.get("active", True) and hmac.compare_digest(p.get("key_hash", ""), h):
             return p
+    if key.startswith("s-"):
+        s = load_json(_sess_path(), {}).get(h)
+        if s and s["until"] > core.now_iso():
+            p = get(s["pid"])
+            if p and p.get("active", True):
+                return p
     return None
+
+
+# ---- personal passwords ----
+# WHY: a password is stored only as a salted, slow hash in the app's data (never in the folder). Nobody can read it back, the C-suite included.
+PW_MIN, PW_ROUNDS, SESSION_DAYS = 10, 240_000, 30
+_fails = {}
+
+
+def _pw_path():
+    return core.data_dir() / "passwords.json"
+
+
+def _sess_path():
+    return core.data_dir() / "sessions.json"
+
+
+def _pw_hash(pw: str) -> str:
+    salt = secrets.token_hex(16)
+    return f"pbkdf2${PW_ROUNDS}${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes.fromhex(salt), PW_ROUNDS).hex()}"
+
+
+def _pw_ok(pw: str, stored: str) -> bool:
+    try:
+        _, rounds, salt, digest = stored.split("$")
+        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(rounds)).hex(), digest)
+    except (ValueError, AttributeError):
+        return False
+
+
+def has_password(pid) -> bool:
+    return pid in load_json(_pw_path(), {})
+
+
+def _find(who: str):
+    w = " ".join(str(who).split()).casefold()
+    for p in load():
+        if p.get("active", True) and w and w in {p["id"].casefold(), p["name"].casefold(), p["name"].split()[0].casefold(), str(p.get("email") or "").casefold()}:
+            return p
+    return None
+
+
+def _new_session(pid) -> str:
+    token, now = "s-" + core.new_key(), core.now_iso()
+    with core.LOCK:
+        s = {h: v for h, v in load_json(_sess_path(), {}).items() if v["until"] > now}
+        s[core.hash_key(token)] = {"pid": pid, "until": (datetime.now() + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds")}
+        save_json(_sess_path(), s)
+    return token
+
+
+def _end_sessions(pid) -> None:
+    with core.LOCK:
+        save_json(_sess_path(), {h: v for h, v in load_json(_sess_path(), {}).items() if v["pid"] != pid})
+
+
+def end_session(token: str) -> None:
+    with core.LOCK:
+        s = load_json(_sess_path(), {})
+        if s.pop(core.hash_key(token or ""), None):
+            save_json(_sess_path(), s)
+
+
+def login(who: str, secret: str) -> str:
+    """Name (or email) and password. Someone who has not set a password yet signs in with their key the same way."""
+    p, now = _find(who), time.time()
+    tag = p["id"] if p else " ".join(str(who).split()).casefold()
+    count, until = _fails.get(tag, (0, 0))
+    if until > now:                                            # GUARD: guessing is slowed down after repeated misses
+        raise PermissionError("too many attempts; wait ten minutes and try again")
+    stored = load_json(_pw_path(), {}).get(p["id"], {}).get("hash") if p else None
+    ok = bool(p and secret) and (_pw_ok(secret, stored) if stored else hmac.compare_digest(p.get("key_hash") or "-", core.hash_key(secret)))
+    if not ok:
+        count += 1
+        _fails[tag] = (count, now + 600 if count >= 8 else 0)
+        raise ValueError("That name and password were not accepted.")
+    _fails.pop(tag, None)
+    return _new_session(p["id"])
+
+
+def set_password(by, current: str, new: str) -> str:
+    """The person's own choice. Their handed-out key stops working and every other device is signed out."""
+    if len(new or "") < PW_MIN:
+        raise ValueError(f"use at least {PW_MIN} characters")
+    if new.casefold() in {by["id"].casefold(), by["name"].casefold(), by["name"].split()[0].casefold()}:
+        raise ValueError("choose something other than your name")
+    with core.LOCK:
+        pws = load_json(_pw_path(), {})
+        if by["id"] in pws and not _pw_ok(current or "", pws[by["id"]]["hash"]):
+            raise ValueError("your current password is not right")
+        pws[by["id"]] = {"hash": _pw_hash(new), "set": core.now_iso()}
+        save_json(_pw_path(), pws)
+        people = load()
+        next(p for p in people if p["id"] == by["id"])["key_hash"] = ""
+        save(people)
+    _end_sessions(by["id"])
+    core.audit(by["id"], "people.password", "changed")         # the audit line says that it changed, never what to
+    return _new_session(by["id"])
 
 
 def clearance(p) -> int:
@@ -107,19 +217,27 @@ def reset_key(by, pid):
     key = core.new_key()
     p["key_hash"] = core.hash_key(key)
     save(people)
+    with core.LOCK:                                            # a lost password: the new key replaces it, and old sign-ins end
+        pws = load_json(_pw_path(), {})
+        if pws.pop(pid, None):
+            save_json(_pw_path(), pws)
+    _end_sessions(pid)
     return key
 
 
 def update(by, pid, fields):
-    if not can(by, "manage_people"):
+    own_zone = pid == by["id"] and set(fields) == {"timezone"}                 # anyone may set their own time zone
+    if not can(by, "manage_people") and not own_zone:
         raise PermissionError("only the C-suite can edit people")
+    if "timezone" in fields and fields["timezone"] and not (isinstance(fields["timezone"], str) and ZONE.fullmatch(fields["timezone"])):
+        raise ValueError("choose a time zone such as Asia/Kolkata")
     people = load()
     p = next((x for x in people if x["id"] == pid), None)
     if not p:
         raise KeyError(pid)
     if p["tier"] == "c-suite" and fields.get("active") is False and sum(1 for x in people if x["tier"] == "c-suite" and x.get("active", True)) <= 1:
         raise ValueError("cannot switch off the last C-suite member")
-    for k in ("name", "tier", "title", "email", "active", "projects", "aliases"):
+    for k in ("name", "tier", "title", "email", "active", "projects", "aliases", "timezone"):
         if k in fields:
             if k == "tier" and fields[k] not in core.TIERS:
                 raise ValueError("unknown tier")

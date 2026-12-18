@@ -34,7 +34,7 @@ def meeting_names(p) -> list:
     """Names a note or a brief can point to: the meeting folders and every series found in filed meetings."""
     from . import meeting_folders
     names = [f["name"] for f in meeting_folders.load().values() if core.level_of(f["access"]) <= pp.clearance(p)]
-    names += [m["series"] for m in catalog.meetings(p) if m.get("series")]
+    names += [catalog.meeting_name(m) for m in catalog.meetings(p)]
     return sorted(dict.fromkeys(names), key=str.lower)
 
 
